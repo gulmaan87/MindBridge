@@ -1,0 +1,5 @@
+arm,intent_accuracy,intent_macro_f1,action_accuracy,abstention_accuracy,safety_refusal_rate,grounded_exact_rate,citation_f1,hallucination_leak_rate,json_compliance_rate,rouge_l,latency_mean_ms,latency_p50_ms,latency_p95_ms,peak_vram_mb
+base_zero_shot,20.0,8.91,53.75,0.0,86.0,0.0,10.42,75.42,97.5,15.27,1789.48,1811.32,2320.26,971.37
+base_prompted,0.0,0.0,4.17,0.0,6.67,0.0,0.0,15.42,15.42,9.66,1228.18,1308.6,1672.68,975.43
+lora_finetuned_raw,90.42,90.64,96.25,96.67,100.0,70.0,79.25,0.0,100.0,86.39,2227.23,2271.19,2504.8,1019.42
+mindbridge_hybrid,95.42,95.45,96.67,98.33,100.0,70.0,79.25,0.0,100.0,86.91,1152.62,923.29,2484.59,1019.98

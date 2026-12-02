@@ -80,6 +80,20 @@ class Settings(BaseSettings):
     )
     embedding_dimension: int = Field(default=1536, alias="EMBEDDING_DIMENSION")
 
+    # Local Small Language Model (SLM) Configuration
+    slm_base_model: str = Field(
+        default="Qwen/Qwen2.5-0.5B-Instruct", alias="SLM_BASE_MODEL"
+    )
+    slm_adapter_path: str = Field(default="", alias="SLM_ADAPTER_PATH")
+    slm_device: str = Field(default="auto", alias="SLM_DEVICE")
+    slm_max_new_tokens: int = Field(default=256, alias="SLM_MAX_NEW_TOKENS")
+    slm_temperature: float = Field(default=0.0, alias="SLM_TEMPERATURE")
+    slm_timeout_seconds: float = Field(default=30.0, alias="SLM_TIMEOUT_SECONDS")
+    ai_policy_version: str = Field(default="safety-v1", alias="AI_POLICY_VERSION")
+    ai_retrieval_version: str = Field(
+        default="retrieval-v1", alias="AI_RETRIEVAL_VERSION"
+    )
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         """Enforce strict secret hygiene and security constraints in non-dev environments."""

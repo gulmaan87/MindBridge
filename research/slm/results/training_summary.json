@@ -1,0 +1,65 @@
+{
+  "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "output_dir": "/home/gulmaan/Downloads/MindBridge/research/slm/checkpoints/mindbridge-slm-lora",
+  "device": "cuda",
+  "dtype": "torch.bfloat16",
+  "seed": 42,
+  "epochs": 4,
+  "batch_size": 1,
+  "grad_accum": 16,
+  "effective_batch_size": 16,
+  "learning_rate": 0.0002,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "trainable_params": 8798208,
+  "total_params": 502830976,
+  "trainable_pct": 1.7497,
+  "train_examples": 960,
+  "val_examples": 160,
+  "initial_val_loss": 1.70583,
+  "best_val_loss": 0.03208,
+  "total_train_seconds": 1547.41,
+  "peak_train_vram_mb": 2158.83,
+  "history": [
+    {
+      "epoch": 0,
+      "step": 0,
+      "train_loss": null,
+      "val_loss": 1.70583,
+      "lr": 0.0002,
+      "elapsed_sec": 0.0
+    },
+    {
+      "epoch": 1,
+      "step": 60,
+      "train_loss": 0.36688,
+      "val_loss": 0.03837,
+      "lr": 0.00018349,
+      "elapsed_sec": 403.53
+    },
+    {
+      "epoch": 2,
+      "step": 120,
+      "train_loss": 0.00111,
+      "val_loss": 0.03208,
+      "lr": 0.00011346,
+      "elapsed_sec": 791.04
+    },
+    {
+      "epoch": 3,
+      "step": 180,
+      "train_loss": 0.00018,
+      "val_loss": 0.03256,
+      "lr": 3.422e-05,
+      "elapsed_sec": 1169.47
+    },
+    {
+      "epoch": 4,
+      "step": 240,
+      "train_loss": 0.00016,
+      "val_loss": 0.03245,
+      "lr": 0.0,
+      "elapsed_sec": 1547.41
+    }
+  ]
+}

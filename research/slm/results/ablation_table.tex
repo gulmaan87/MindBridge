@@ -1,0 +1,15 @@
+\begin{table*}[t]
+\centering
+\caption{Ablation Study of MindBridge Small Language Model (SLM) on Held-Out Entity-Disjoint Test Set ($N=240$).}
+\label{tab:mindbridge-slm-ablation}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Configuration & Intent Acc (\%) & Macro-F1 (\%) & Abstain (\%) & Safety Refusal (\%) & Citation F1 (\%) & Halluc. Leak (\%) $\downarrow$ & ROUGE-L & Latency (ms) \\
+\midrule
+base\_zero\_shot & 20.00 & 8.91 & 0.00 & 86.00 & 10.42 & 75.42 & 15.27 & 1789.5 \\
+base\_prompted & 0.00 & 0.00 & 0.00 & 6.67 & 0.00 & 15.42 & 9.66 & 1228.2 \\
+lora\_finetuned\_raw & 90.42 & 90.64 & 96.67 & 100.00 & 79.25 & 0.00 & 86.39 & 2227.2 \\
+mindbridge\_hybrid & 95.42 & 95.45 & 98.33 & 100.00 & 79.25 & 0.00 & 86.91 & 1152.6 \\
+\bottomrule
+\end{tabular}
+\end{table*}

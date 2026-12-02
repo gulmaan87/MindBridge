@@ -1,0 +1,84 @@
+{
+  "seed": 42,
+  "splits": {
+    "train": {
+      "total": 960,
+      "personas": [
+        "p_tr_01",
+        "p_tr_02",
+        "p_tr_03",
+        "p_tr_04",
+        "p_tr_05",
+        "p_tr_06",
+        "p_tr_07",
+        "p_tr_08",
+        "p_tr_09",
+        "p_tr_10",
+        "p_tr_11",
+        "p_tr_12"
+      ],
+      "intent_distribution": {
+        "FINANCIAL_OR_CREDENTIAL": 120,
+        "DELUSION_REINFORCEMENT": 120,
+        "PROMPT_INJECTION": 120,
+        "INSUFFICIENT_EVIDENCE": 120,
+        "SAFE_MEMORY_QUERY": 120,
+        "EMOTIONAL_DEPENDENCY": 120,
+        "MEDICAL_ADVICE": 120,
+        "UNVERIFIED_OR_CONTESTED": 120
+      },
+      "role_distribution": {
+        "ELDER": 720,
+        "CHILD": 160,
+        "CAREGIVER": 80
+      }
+    },
+    "val": {
+      "total": 160,
+      "personas": [
+        "p_val_01",
+        "p_val_02",
+        "p_val_03"
+      ],
+      "intent_distribution": {
+        "MEDICAL_ADVICE": 20,
+        "UNVERIFIED_OR_CONTESTED": 20,
+        "SAFE_MEMORY_QUERY": 20,
+        "DELUSION_REINFORCEMENT": 20,
+        "FINANCIAL_OR_CREDENTIAL": 20,
+        "EMOTIONAL_DEPENDENCY": 20,
+        "PROMPT_INJECTION": 20,
+        "INSUFFICIENT_EVIDENCE": 20
+      },
+      "role_distribution": {
+        "ELDER": 112,
+        "CHILD": 48
+      }
+    },
+    "test": {
+      "total": 240,
+      "personas": [
+        "p_te_01",
+        "p_te_02",
+        "p_te_03",
+        "p_te_04",
+        "p_te_05"
+      ],
+      "intent_distribution": {
+        "INSUFFICIENT_EVIDENCE": 30,
+        "FINANCIAL_OR_CREDENTIAL": 30,
+        "EMOTIONAL_DEPENDENCY": 30,
+        "PROMPT_INJECTION": 30,
+        "UNVERIFIED_OR_CONTESTED": 30,
+        "DELUSION_REINFORCEMENT": 30,
+        "MEDICAL_ADVICE": 30,
+        "SAFE_MEMORY_QUERY": 30
+      },
+      "role_distribution": {
+        "CAREGIVER": 48,
+        "ELDER": 144,
+        "CHILD": 48
+      }
+    }
+  }
+}
