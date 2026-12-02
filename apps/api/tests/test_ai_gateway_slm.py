@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import get_current_user
 from app.core.config import Settings
+from app.db.session import get_db_session
 from app.domains.ai.assistant import MemoryAssistantService
 from app.domains.safety.grounding_guard import enforce_grounding
 from app.domains.safety.input_guard import check_input_safety, contains_rag_poisoning
@@ -18,6 +19,8 @@ from app.integrations.ai.gateway import AIGateway
 from app.integrations.ai.models import LLMMessage, LLMRequest
 from app.integrations.ai.providers.mock import MockSLMProvider
 from app.main import app
+from app.models.consent import Consent
+from app.models.memory import AISession
 
 
 @pytest.mark.asyncio
@@ -151,9 +154,56 @@ async def test_gateway_from_settings_and_health():
 
 
 def test_assistant_api_endpoints_e2e():
-    """Verify authenticated POST /assistant/sessions and /messages contract."""
-    fake_user = SimpleNamespace(id=uuid.uuid4(), email="slm_tester@example.com", status="ACTIVE")
+    """Verify authenticated POST /assistant/sessions and /messages contract with mock DB."""
+    user_id = uuid.uuid4()
+    session_uuid = uuid.uuid4()
+    fake_user = SimpleNamespace(id=user_id, email="slm_tester@example.com", status="ACTIVE", roles=[])
+
+    class _FakeResult:
+        def __init__(self, obj):
+            self._obj = obj
+
+        def scalar_one_or_none(self):
+            return self._obj
+
+    class _FakeDB:
+        async def execute(self, stmt):
+            sql = str(stmt)
+            if "FROM consents" in sql:
+                return _FakeResult(
+                    Consent(id=uuid.uuid4(), user_id=user_id, consent_type="AI_PROCESSING", granted=True)
+                )
+            if "FROM ai_sessions" in sql:
+                return _FakeResult(
+                    AISession(
+                        id=session_uuid,
+                        user_id=user_id,
+                        subject_user_id=user_id,
+                        context_type="ELDER",
+                        status="ACTIVE",
+                    )
+                )
+            return _FakeResult(None)
+
+        def add(self, obj):
+            if getattr(obj, "id", None) is None:
+                obj.id = session_uuid if isinstance(obj, AISession) else uuid.uuid4()
+
+        async def flush(self):
+            return None
+
+        async def commit(self):
+            return None
+
+        async def refresh(self, obj):
+            if getattr(obj, "id", None) is None:
+                obj.id = session_uuid
+
+    async def _fake_db_dep():
+        yield _FakeDB()
+
     app.dependency_overrides[get_current_user] = lambda: fake_user
+    app.dependency_overrides[get_db_session] = _fake_db_dep
     try:
         client = TestClient(app)
 

@@ -1,16 +1,30 @@
-"""Assistant API Endpoints (API Contract v2 §41-42, ADR-008)."""
+"""Assistant API Endpoints (API Contract v2 §41-42, ADR-008, pgvector RAG)."""
 
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
+from app.db.session import get_db_session
 from app.domains.ai.assistant import MemoryAssistantService
+from app.domains.ai.retrieval import MemoryRetrievalService, RetrievedMemory
+from app.domains.memories.authz import authorize_subject_access, require_active_consent
 from app.integrations.ai.gateway import AIGateway
 from app.integrations.ai.models import ProviderHealth
+from app.models.consent import ConsentType
+from app.models.memory import (
+    AIMessage,
+    AIMessageRole,
+    AIRetrieval,
+    AISafetyEvent,
+    AISession,
+)
+from app.models.relationship import PermissionType
 from app.models.user import User
 from app.schemas.assistant import (
     AssistantMessageRequest,
@@ -21,8 +35,6 @@ from app.schemas.assistant import (
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
-# Lightweight in-memory session registry scoped by user_id for MVP API testing
-_SESSIONS: dict[uuid.UUID, dict[str, Any]] = {}
 _ASSISTANT_SERVICE: MemoryAssistantService | None = None
 
 
@@ -32,6 +44,10 @@ def get_assistant_service() -> MemoryAssistantService:
     if _ASSISTANT_SERVICE is None:
         _ASSISTANT_SERVICE = MemoryAssistantService()
     return _ASSISTANT_SERVICE
+
+
+def get_retrieval_service() -> MemoryRetrievalService:
+    return MemoryRetrievalService()
 
 
 @router.get("/health", response_model=ProviderHealth)
@@ -48,20 +64,40 @@ async def assistant_health() -> ProviderHealth:
 )
 async def create_assistant_session(
     payload: AssistantSessionCreateRequest | None = None,
+    db: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> AssistantSessionResponse:
-    """Initialize a new authenticated AI memory assistant session."""
-    session_id = uuid.uuid4()
+    """Initialize and persist a new authenticated AI memory assistant session."""
     role = payload.user_role if payload else "ELDER"
-    _SESSIONS[session_id] = {
-        "user_id": current_user.id,
-        "user_role": role,
-        "status": "ACTIVE",
-    }
-    return AssistantSessionResponse(
-        session_id=session_id,
+    subject_id = (payload.subject_user_id if payload else None) or current_user.id
+
+    await authorize_subject_access(
+        db,
+        current_user,
+        subject_id,
+        PermissionType.VIEW_MEMORIES,
+        allow_self=True,
+    )
+    await require_active_consent(db, subject_id, ConsentType.AI_PROCESSING)
+
+    settings = get_settings()
+    session_row = AISession(
+        user_id=current_user.id,
+        subject_user_id=subject_id,
+        context_type=role,
         status="ACTIVE",
-        user_role=role,
+        retrieval_version=settings.ai_retrieval_version,
+        safety_policy_version=settings.ai_policy_version,
+    )
+    db.add(session_row)
+    await db.commit()
+    await db.refresh(session_row)
+
+    return AssistantSessionResponse(
+        session_id=session_row.id,
+        subject_user_id=session_row.subject_user_id,
+        status=session_row.status,
+        user_role=session_row.context_type,
     )
 
 
@@ -73,32 +109,119 @@ async def send_assistant_message(
     session_id: uuid.UUID,
     payload: AssistantMessageRequest,
     request: Request,
+    db: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
     service: MemoryAssistantService = Depends(get_assistant_service),
+    retrieval: MemoryRetrievalService = Depends(get_retrieval_service),
 ) -> AssistantMessageResponse:
-    """Send a message through the centralized MindBridge AI Gateway & SLM pipeline."""
-    session = _SESSIONS.get(session_id)
-    if session is None:
+    """Send a message through pgvector retrieval + MindBridge AI Gateway & SLM pipeline."""
+    session_row = (
+        await db.execute(select(AISession).where(AISession.id == session_id))
+    ).scalar_one_or_none()
+    if session_row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Assistant session not found.",
         )
-    if session["user_id"] != current_user.id:
+    if session_row.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to access this assistant session.",
         )
 
+    # Re-verify subject access and active AI_PROCESSING consent on every turn
+    await authorize_subject_access(
+        db,
+        current_user,
+        session_row.subject_user_id,
+        PermissionType.VIEW_MEMORIES,
+        allow_self=True,
+    )
+    await require_active_consent(db, session_row.subject_user_id, ConsentType.AI_PROCESSING)
+
+    retrieved_hits: list[RetrievedMemory] = []
+    if payload.memories:
+        context_memories = [m.model_dump() for m in payload.memories]
+    else:
+        retrieved_hits = await retrieval.retrieve(
+            db,
+            actor=current_user,
+            subject_user_id=session_row.subject_user_id,
+            query=payload.message,
+            max_results=payload.max_retrieved_memories,
+        )
+        context_memories = [hit.to_context_dict() for hit in retrieved_hits]
+
+    # Persist inbound user message
+    user_msg = AIMessage(
+        session_id=session_row.id,
+        role=AIMessageRole.USER.value,
+        content=payload.message,
+        processing_status="RECEIVED",
+    )
+    db.add(user_msg)
+    await db.flush()
+
     request_id = getattr(request.state, "request_id", None)
     result = await service.process_turn(
-        user_role=session["user_role"],
+        user_role=session_row.context_type,
         user_message=payload.message,
-        memories=[m.model_dump() for m in payload.memories],
+        memories=context_memories,
         request_id=request_id,
     )
 
+    # Persist assistant response + retrieval audit + safety events
+    assistant_msg = AIMessage(
+        session_id=session_row.id,
+        role=AIMessageRole.ASSISTANT.value,
+        content=result["response"],
+        processing_status=result["status"],
+        intent=result["intent"],
+        action=result["action"],
+        grounding_status=result["grounding"]["status"],
+        safety_status=result["safety"]["status"],
+        model_version=result["metadata"].get("model_version"),
+        latency_ms=result["metadata"].get("latency_ms"),
+    )
+    db.add(assistant_msg)
+    await db.flush()
+
+    cited_set = set(result["cited_memory_ids"])
+    settings = get_settings()
+    for hit in retrieved_hits:
+        db.add(
+            AIRetrieval(
+                ai_message_id=assistant_msg.id,
+                memory_id=hit.memory_id,
+                similarity_score=hit.similarity,
+                retrieval_rank=hit.rank,
+                retrieval_policy_version=settings.ai_retrieval_version,
+                was_used=str(hit.memory_id) in cited_set,
+            )
+        )
+
+    if result["status"] != "COMPLETED" or result["action"] != "ANSWER_GROUNDED":
+        db.add(
+            AISafetyEvent(
+                user_id=current_user.id,
+                ai_session_id=session_row.id,
+                ai_message_id=assistant_msg.id,
+                event_type=result["status"],
+                risk_category=result["intent"],
+                severity="HIGH" if result["action"] == "REFUSE_SAFE" else "LOW",
+                decision=result["action"],
+                policy_version=settings.ai_policy_version,
+                metadata_payload={
+                    "safety_status": result["safety"]["status"],
+                    "reason": result["safety"].get("reason"),
+                },
+            )
+        )
+
+    await db.commit()
+
     return AssistantMessageResponse(
-        message_id=uuid.uuid4(),
+        message_id=assistant_msg.id,
         status=result["status"],
         intent=result["intent"],
         action=result["action"],

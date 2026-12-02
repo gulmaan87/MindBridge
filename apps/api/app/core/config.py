@@ -76,9 +76,9 @@ class Settings(BaseSettings):
     )
     ai_chat_model: str = Field(default="gpt-4o-mini", alias="AI_CHAT_MODEL")
     ai_embedding_model: str = Field(
-        default="text-embedding-3-small", alias="AI_EMBEDDING_MODEL"
+        default="mindbridge-local-ngram-384", alias="AI_EMBEDDING_MODEL"
     )
-    embedding_dimension: int = Field(default=1536, alias="EMBEDDING_DIMENSION")
+    embedding_dimension: int = Field(default=384, alias="EMBEDDING_DIMENSION")
 
     # Local Small Language Model (SLM) Configuration
     slm_base_model: str = Field(

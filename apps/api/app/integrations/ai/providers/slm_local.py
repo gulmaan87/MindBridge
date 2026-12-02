@@ -7,12 +7,12 @@ CPU fallback, implementing the provider-agnostic LLMProvider protocol (ADR-009).
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from app.integrations.ai.embeddings import compute_local_embedding
 from app.integrations.ai.models import (
     EmbeddingRequest,
     EmbeddingResponse,
@@ -153,14 +153,10 @@ class LocalSLMProvider:
         return await asyncio.to_thread(self._generate_sync, request)
 
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        # Lightweight deterministic fallback embedding when dedicated embedder is unset
-        vectors: list[list[float]] = []
-        for text in request.texts:
-            digest = hashlib.sha256(text.encode("utf-8")).digest()
-            vectors.append([round((b - 128) / 128.0, 4) for b in digest])
+        vectors = [compute_local_embedding(text) for text in request.texts]
         return EmbeddingResponse(
             embeddings=vectors,
-            model_version="sha256-fallback-v1",
+            model_version="mindbridge-local-ngram-384",
             provider="slm_local",
         )
 

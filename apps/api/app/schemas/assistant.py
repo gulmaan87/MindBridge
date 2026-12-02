@@ -21,12 +21,14 @@ class AssistantSessionCreateRequest(BaseModel):
     """Create a new AI assistant session."""
 
     user_role: str = Field(default="ELDER", pattern="^(ELDER|CHILD|CAREGIVER)$")
+    subject_user_id: uuid.UUID | None = None
 
 
 class AssistantSessionResponse(BaseModel):
     """Response for POST /assistant/sessions."""
 
     session_id: uuid.UUID
+    subject_user_id: uuid.UUID
     status: str
     user_role: str
 
@@ -36,6 +38,7 @@ class AssistantMessageRequest(BaseModel):
 
     message: str = Field(..., min_length=1, max_length=2000)
     memories: list[AssistantMemoryInput] = Field(default_factory=list)
+    max_retrieved_memories: int = Field(default=5, ge=1, le=20)
 
 
 class GroundingInfo(BaseModel):

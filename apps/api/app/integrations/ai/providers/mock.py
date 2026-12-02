@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
 
+from app.integrations.ai.embeddings import compute_local_embedding
 from app.integrations.ai.models import (
     EmbeddingRequest,
     EmbeddingResponse,
@@ -130,14 +130,10 @@ class MockSLMProvider:
         )
 
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        vectors: list[list[float]] = []
-        for text in request.texts:
-            digest = hashlib.sha256(text.encode("utf-8")).digest()
-            vec = [round((b - 128) / 128.0, 4) for b in digest]
-            vectors.append(vec)
+        vectors = [compute_local_embedding(text) for text in request.texts]
         return EmbeddingResponse(
             embeddings=vectors,
-            model_version="mock-embed-v1",
+            model_version="mindbridge-local-ngram-384",
             provider="mock",
         )
 
