@@ -92,3 +92,15 @@ class CurrentUserResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LogoutRequest(BaseModel):
+    """Optional token revocation payload on logout."""
+
+    refresh_token: str | None = None
+
+
+class RoleAssignRequest(BaseModel):
+    """Admin-only role assignment payload."""
+
+    role_name: ProfileType

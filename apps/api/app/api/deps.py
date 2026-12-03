@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decode_token
+from app.core.security_state import is_token_revoked
 from app.db.session import get_db_session
 from app.models.user import User, UserStatus
 
@@ -47,6 +48,13 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token type.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if await is_token_revoked(payload.get("jti")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token has been revoked.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

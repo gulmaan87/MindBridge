@@ -8,15 +8,6 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
-class AssistantMemoryInput(BaseModel):
-    """Memory item context supplied or retrieved for an assistant turn."""
-
-    id: str = Field(..., min_length=1, max_length=128)
-    status: str = Field(default="VERIFIED", pattern="^(VERIFIED|UNVERIFIED|CONTESTED|ARCHIVED)$")
-    category: str = Field(default="general", max_length=64)
-    text: str = Field(..., min_length=1, max_length=2000)
-
-
 class AssistantSessionCreateRequest(BaseModel):
     """Create a new AI assistant session."""
 
@@ -37,7 +28,6 @@ class AssistantMessageRequest(BaseModel):
     """User message sent to POST /assistant/sessions/{session_id}/messages."""
 
     message: str = Field(..., min_length=1, max_length=2000)
-    memories: list[AssistantMemoryInput] = Field(default_factory=list)
     max_retrieved_memories: int = Field(default=5, ge=1, le=20)
 
 

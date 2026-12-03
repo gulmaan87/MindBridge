@@ -75,6 +75,8 @@ async def authorize_subject_access(
             detail="Self-verification of personal memories is not permitted; a caregiver must verify.",
         )
 
+    await require_active_consent(db, subject_user_id, ConsentType.CAREGIVER_ACCESS)
+
     stmt = select(Relationship).where(
         Relationship.subject_user_id == subject_user_id,
         Relationship.related_user_id == actor.id,

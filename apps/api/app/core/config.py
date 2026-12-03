@@ -93,6 +93,22 @@ class Settings(BaseSettings):
     ai_retrieval_version: str = Field(
         default="retrieval-v1", alias="AI_RETRIEVAL_VERSION"
     )
+    research_anonymization_salt: str = Field(
+        default="mindbridge_dev_research_salt_change_in_prod",
+        alias="RESEARCH_ANONYMIZATION_SALT",
+    )
+    rate_limit_auth_max_attempts: int = Field(
+        default=10, alias="RATE_LIMIT_AUTH_MAX_ATTEMPTS"
+    )
+    rate_limit_auth_window_seconds: int = Field(
+        default=900, alias="RATE_LIMIT_AUTH_WINDOW_SECONDS"
+    )
+    rate_limit_ai_max_requests: int = Field(
+        default=30, alias="RATE_LIMIT_AI_MAX_REQUESTS"
+    )
+    rate_limit_ai_window_seconds: int = Field(
+        default=60, alias="RATE_LIMIT_AI_WINDOW_SECONDS"
+    )
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
@@ -106,6 +122,23 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "CRITICAL SECURITY CONFIGURATION ERROR: Production or staging environments "
                     "MUST configure a high-entropy JWT_SECRET_KEY of at least 32 characters."
+                )
+            if (
+                self.research_anonymization_salt
+                == "mindbridge_dev_research_salt_change_in_prod"
+                or len(self.research_anonymization_salt) < 32
+            ):
+                raise ValueError(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: Production or staging environments "
+                    "MUST configure a unique RESEARCH_ANONYMIZATION_SALT of at least 32 characters."
+                )
+            if (
+                self.ai_gateway_provider not in {"mock", "slm_local"}
+                and self.ai_gateway_api_key == "dev_dummy_api_key"
+            ):
+                raise ValueError(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: Production external AI provider "
+                    "MUST NOT use the default dev_dummy_api_key."
                 )
             if self.debug:
                 raise ValueError(

@@ -9,6 +9,7 @@ Verifies:
 """
 
 import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -137,14 +138,102 @@ class TestProductionConfigurationValidation:
                 APP_ENV="production",
                 DEBUG=True,
                 JWT_SECRET_KEY="strong_production_secret_key_minimum_32_bytes_long!",
+                RESEARCH_ANONYMIZATION_SALT="strong_production_salt_value_minimum_32_chars!",
+            )
+
+    def test_production_fails_on_default_research_salt(self):
+        """In production, the default dev research anonymization salt must be rejected."""
+        with pytest.raises(ValueError, match="RESEARCH_ANONYMIZATION_SALT"):
+            Settings(
+                APP_ENV="production",
+                DEBUG=False,
+                JWT_SECRET_KEY="strong_production_secret_key_minimum_32_bytes_long!",
+                RESEARCH_ANONYMIZATION_SALT="mindbridge_dev_research_salt_change_in_prod",
+            )
+
+    def test_production_fails_on_external_ai_dummy_key(self):
+        """In production with external AI gateway, default dev API key must be rejected."""
+        with pytest.raises(ValueError, match="dev_dummy_api_key"):
+            Settings(
+                APP_ENV="production",
+                DEBUG=False,
+                JWT_SECRET_KEY="strong_production_secret_key_minimum_32_bytes_long!",
+                RESEARCH_ANONYMIZATION_SALT="strong_production_salt_value_minimum_32_chars!",
+                AI_GATEWAY_PROVIDER="openai",
+                AI_GATEWAY_API_KEY="dev_dummy_api_key",
             )
 
     def test_production_valid_configuration_passes(self):
-        """In production, a strong secret and DEBUG=False passes validation."""
+        """In production, strong secrets and DEBUG=False pass validation."""
         s = Settings(
             APP_ENV="production",
             DEBUG=False,
             JWT_SECRET_KEY="strong_production_secret_key_minimum_32_bytes_long!",
+            RESEARCH_ANONYMIZATION_SALT="strong_production_salt_value_minimum_32_chars!",
         )
         assert s.app_env == "production"
         assert not s.debug
+
+
+class TestTokenRevocationAndRateLimiting:
+    """Verify logout revokes tokens, refresh rotates single-use tokens, and login rate-limits."""
+
+    def test_refresh_rotation_and_logout_revocation(self):
+        email = f"sec_tok_{uuid.uuid4().hex[:8]}@example.com"
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": email,
+                "password": "TestPassword123!",
+                "display_name": "Token Security User",
+                "profile_type": "ELDER",
+            },
+        )
+        assert reg.status_code == 201, reg.text
+        toks = reg.json()
+
+        # Refresh issues new tokens and invalidates the previous refresh token
+        ref1 = client.post("/api/v1/auth/refresh", json={"refresh_token": toks["refresh_token"]})
+        assert ref1.status_code == 200, ref1.text
+        new_toks = ref1.json()
+
+        replay = client.post("/api/v1/auth/refresh", json={"refresh_token": toks["refresh_token"]})
+        assert replay.status_code == 401
+
+        # Logout revokes both the active access token and new refresh token
+        out = client.post(
+            "/api/v1/auth/logout",
+            json={"refresh_token": new_toks["refresh_token"]},
+            headers={"Authorization": f"Bearer {new_toks['access_token']}"},
+        )
+        assert out.status_code == 204
+
+        assert (
+            client.get(
+                "/api/v1/auth/me",
+                headers={"Authorization": f"Bearer {new_toks['access_token']}"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/refresh",
+                json={"refresh_token": new_toks["refresh_token"]},
+            ).status_code
+            == 401
+        )
+
+    def test_login_rate_limiting_blocks_after_threshold(self):
+        email = f"sec_rl_{uuid.uuid4().hex[:8]}@example.com"
+        for i in range(10):
+            r = client.post(
+                "/api/v1/auth/login",
+                json={"email": email, "password": f"WrongPass{i}!"},
+            )
+            assert r.status_code == 401
+        blocked = client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "WrongPassFinal!"},
+        )
+        assert blocked.status_code == 429
+        assert "Retry-After" in blocked.headers

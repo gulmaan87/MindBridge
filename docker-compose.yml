@@ -1,6 +1,6 @@
 # ==============================================================================
 # AI Cognitive Engagement & Memory Assistance Platform (MindBridge)
-# Local Development Infrastructure Orchestration (ADR-004, ADR-005, ADR-006, ADR-021)
+# Full-Stack Docker Compose Orchestration (PostgreSQL+pgvector, Redis, API+SLM, Web)
 # ==============================================================================
 
 services:
@@ -12,7 +12,7 @@ services:
     container_name: mindbridge_postgres
     restart: unless-stopped
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mindbridge_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mindbridge_dev_password}
@@ -46,6 +46,73 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+    networks:
+      - mindbridge_net
+
+  # ----------------------------------------------------------------------------
+  # FastAPI Backend + Trained MindBridge LoRA SLM + pgvector RAG
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: mindbridge_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DEBUG: ${DEBUG:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mindbridge_user}:${POSTGRES_PASSWORD:-mindbridge_dev_password}@postgres:5432/${POSTGRES_DB:-mindbridge_db}
+      SYNC_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-mindbridge_user}:${POSTGRES_PASSWORD:-mindbridge_dev_password}@postgres:5432/${POSTGRES_DB:-mindbridge_db}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000"]'
+      AI_GATEWAY_PROVIDER: ${AI_GATEWAY_PROVIDER:-slm_local}
+      SLM_BASE_MODEL: ${SLM_BASE_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}
+      SLM_ADAPTER_PATH: /app/checkpoints/mindbridge-slm-lora
+      SLM_DEVICE: cpu
+      SLM_MAX_NEW_TOKENS: 180
+      SLM_TEMPERATURE: 0.0
+      SLM_TIMEOUT_SECONDS: 90.0
+      EMBEDDING_DIMENSION: 384
+      AI_EMBEDDING_MODEL: mindbridge-local-ngram-384
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ./research/slm/checkpoints:/app/checkpoints:ro
+      - ${HOME}/.cache/huggingface:/home/mindbridge/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - mindbridge_net
+
+  # ----------------------------------------------------------------------------
+  # Next.js 14 Web Frontend (Elder, Child, Caregiver UI)
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    container_name: mindbridge_web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      COOKIE_SECURE: "false"
     networks:
       - mindbridge_net
 

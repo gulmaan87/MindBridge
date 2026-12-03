@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
+from app.core.security_state import enforce_rate_limit
 from app.db.session import get_db_session
 from app.domains.ai.assistant import MemoryAssistantService
 from app.domains.ai.retrieval import MemoryRetrievalService, RetrievedMemory
@@ -129,6 +130,14 @@ async def send_assistant_message(
             detail="Not authorized to access this assistant session.",
         )
 
+    # Rate-limit AI inference requests per authenticated user
+    settings = get_settings()
+    await enforce_rate_limit(
+        bucket=f"assistant_msg:{current_user.id}",
+        max_requests=settings.rate_limit_ai_max_requests,
+        window_seconds=settings.rate_limit_ai_window_seconds,
+    )
+
     # Re-verify subject access and active AI_PROCESSING consent on every turn
     await authorize_subject_access(
         db,
@@ -139,18 +148,15 @@ async def send_assistant_message(
     )
     await require_active_consent(db, session_row.subject_user_id, ConsentType.AI_PROCESSING)
 
-    retrieved_hits: list[RetrievedMemory] = []
-    if payload.memories:
-        context_memories = [m.model_dump() for m in payload.memories]
-    else:
-        retrieved_hits = await retrieval.retrieve(
-            db,
-            actor=current_user,
-            subject_user_id=session_row.subject_user_id,
-            query=payload.message,
-            max_results=payload.max_retrieved_memories,
-        )
-        context_memories = [hit.to_context_dict() for hit in retrieved_hits]
+    # Authoritatively retrieve scoped memories from PostgreSQL/pgvector only (never trust client context)
+    retrieved_hits: list[RetrievedMemory] = await retrieval.retrieve(
+        db,
+        actor=current_user,
+        subject_user_id=session_row.subject_user_id,
+        query=payload.message,
+        max_results=payload.max_retrieved_memories,
+    )
+    context_memories = [hit.to_context_dict() for hit in retrieved_hits]
 
     # Persist inbound user message
     user_msg = AIMessage(

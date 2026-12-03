@@ -7,6 +7,7 @@ for fast, non-polluting persistence tests.
 import os
 
 os.environ["APP_ENV"] = "test"
+os.environ["AI_GATEWAY_PROVIDER"] = "mock"
 
 from collections.abc import AsyncGenerator
 
@@ -35,7 +36,19 @@ test_session_factory = async_sessionmaker(
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def setup_test_database():
-    """Ensure all declarative models and test tables exist for test executions."""
+    """Ensure all declarative models exist and reset stale Redis rate-limit keys for clean runs."""
+    import redis.asyncio as aioredis
+
+    try:
+        r = aioredis.from_url(settings.redis_url, decode_responses=True)
+        for pattern in ("rl:*", "revoked_jti:*"):
+            keys = await r.keys(pattern)
+            if keys:
+                await r.delete(*keys)
+        await r.aclose()
+    except OSError:
+        pass
+
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield

@@ -32,7 +32,12 @@ class LocalSLMProvider:
         device: str = "auto",
     ) -> None:
         self.base_model_name = base_model_name
-        self.adapter_path = adapter_path.strip()
+        raw_adapter = adapter_path.strip()
+        if raw_adapter and not Path(raw_adapter).exists():
+            repo_candidate = Path(__file__).resolve().parents[5] / raw_adapter
+            if repo_candidate.exists():
+                raw_adapter = str(repo_candidate)
+        self.adapter_path = raw_adapter
         self.requested_device = device
         self._lock = threading.Lock()
         self._model: Any = None

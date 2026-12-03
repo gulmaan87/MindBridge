@@ -54,6 +54,13 @@ def _link_caregiver(
     caregiver_id: str,
     permissions: list[str],
 ) -> str:
+    cg_consent = client.post(
+        "/api/v1/consents",
+        json={"consent_type": "CAREGIVER_ACCESS", "version": "1.0", "granted": True},
+        headers=_auth(elder_token),
+    )
+    assert cg_consent.status_code in (201, 409), cg_consent.text
+
     rel_resp = client.post(
         "/api/v1/relationships",
         json={"related_user_id": caregiver_id, "relationship_type": "CAREGIVER"},

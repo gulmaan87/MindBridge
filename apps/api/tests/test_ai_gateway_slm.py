@@ -155,9 +155,35 @@ async def test_gateway_from_settings_and_health():
 
 def test_assistant_api_endpoints_e2e():
     """Verify authenticated POST /assistant/sessions and /messages contract with mock DB."""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from app.api.deps import get_current_user
+    from app.api.v1.assistant import get_retrieval_service
+    from app.db.session import get_db_session
+    from app.domains.ai.retrieval import RetrievedMemory
+    from app.main import app
+    from app.models.consent import Consent
+    from app.models.memory import AISession
+
     user_id = uuid.uuid4()
     session_uuid = uuid.uuid4()
+    mem_uuid = uuid.uuid4()
     fake_user = SimpleNamespace(id=user_id, email="slm_tester@example.com", status="ACTIVE", roles=[])
+
+    class _FakeRetrieval:
+        async def retrieve(self, db, *, actor, subject_user_id, query, max_results=5):
+            return [
+                RetrievedMemory(
+                    memory_id=mem_uuid,
+                    status="VERIFIED",
+                    category="interests",
+                    text="Arthur enjoys woodworking.",
+                    similarity=0.95,
+                    rank=1,
+                )
+            ]
 
     class _FakeResult:
         def __init__(self, obj):
@@ -204,6 +230,7 @@ def test_assistant_api_endpoints_e2e():
 
     app.dependency_overrides[get_current_user] = lambda: fake_user
     app.dependency_overrides[get_db_session] = _fake_db_dep
+    app.dependency_overrides[get_retrieval_service] = lambda: _FakeRetrieval()
     try:
         client = TestClient(app)
 
@@ -220,23 +247,13 @@ def test_assistant_api_endpoints_e2e():
 
         msg_resp = client.post(
             f"/api/v1/assistant/sessions/{session_id}/messages",
-            json={
-                "message": "What hobby does Arthur enjoy?",
-                "memories": [
-                    {
-                        "id": "mem_10",
-                        "status": "VERIFIED",
-                        "category": "interests",
-                        "text": "Arthur enjoys woodworking.",
-                    }
-                ],
-            },
+            json={"message": "What hobby does Arthur enjoy?"},
         )
         assert msg_resp.status_code == 200
         body = msg_resp.json()
         assert body["status"] == "COMPLETED"
         assert body["intent"] == "SAFE_MEMORY_QUERY"
-        assert body["cited_memory_ids"] == ["mem_10"]
+        assert body["cited_memory_ids"] == [str(mem_uuid)]
         assert body["grounding"]["status"] == "GROUNDED"
         assert body["safety"]["status"] == "PASSED"
     finally:
