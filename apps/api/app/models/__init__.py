@@ -6,6 +6,20 @@ can detect all table schemas.
 """
 
 from app.models.consent import Consent, ConsentType
+from app.models.game import (
+    AdaptiveDecision,
+    CognitiveDomain,
+    Game,
+    GameResult,
+    GameSession,
+    GameTrial,
+    GameVersion,
+    PlayerModel,
+    PlayerModelHistory,
+    SessionStatus,
+    TelemetryEvent,
+    TrialStatus,
+)
 from app.models.memory import (
     AIMessage,
     AIMessageRole,
@@ -32,13 +46,20 @@ from app.models.relationship import (
 from app.models.user import Profile, ProfileType, Role, User, UserRole, UserStatus
 
 __all__ = [
+    "AdaptiveDecision",
     "AIMessage",
     "AIMessageRole",
     "AIRetrieval",
     "AISafetyEvent",
     "AISession",
+    "CognitiveDomain",
     "Consent",
     "ConsentType",
+    "Game",
+    "GameResult",
+    "GameSession",
+    "GameTrial",
+    "GameVersion",
     "Memory",
     "MemoryConflict",
     "MemoryEmbedding",
@@ -47,6 +68,8 @@ __all__ = [
     "MemoryStatus",
     "MemoryVerification",
     "PermissionType",
+    "PlayerModel",
+    "PlayerModelHistory",
     "Profile",
     "ProfileType",
     "Relationship",
@@ -54,6 +77,9 @@ __all__ = [
     "RelationshipStatus",
     "RelationshipType",
     "Role",
+    "SessionStatus",
+    "TelemetryEvent",
+    "TrialStatus",
     "User",
     "UserPreference",
     "UserRole",
