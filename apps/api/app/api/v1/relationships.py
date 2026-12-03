@@ -330,6 +330,7 @@ async def replace_permissions(
     existing = (await db.execute(existing_stmt)).scalars().all()
     for p in existing:
         await db.delete(p)
+    await db.flush()
 
     # Insert the new permission set
     new_perms: list[RelationshipPermission] = []
