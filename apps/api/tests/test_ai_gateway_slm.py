@@ -155,17 +155,9 @@ async def test_gateway_from_settings_and_health():
 
 def test_assistant_api_endpoints_e2e():
     """Verify authenticated POST /assistant/sessions and /messages contract with mock DB."""
-    from types import SimpleNamespace
 
-    from fastapi.testclient import TestClient
-
-    from app.api.deps import get_current_user
     from app.api.v1.assistant import get_retrieval_service
-    from app.db.session import get_db_session
     from app.domains.ai.retrieval import RetrievedMemory
-    from app.main import app
-    from app.models.consent import Consent
-    from app.models.memory import AISession
 
     user_id = uuid.uuid4()
     session_uuid = uuid.uuid4()
@@ -173,7 +165,7 @@ def test_assistant_api_endpoints_e2e():
     fake_user = SimpleNamespace(id=user_id, email="slm_tester@example.com", status="ACTIVE", roles=[])
 
     class _FakeRetrieval:
-        async def retrieve(self, db, *, actor, subject_user_id, query, max_results=5):
+        async def retrieve(self, db, *, actor, subject_user_id, query, max_results=5, **_kwargs):
             return [
                 RetrievedMemory(
                     memory_id=mem_uuid,
@@ -185,12 +177,22 @@ def test_assistant_api_endpoints_e2e():
                 )
             ]
 
+    class _FakeScalars:
+        def all(self):
+            return []
+
     class _FakeResult:
         def __init__(self, obj):
             self._obj = obj
 
         def scalar_one_or_none(self):
             return self._obj
+
+        def all(self):
+            return []
+
+        def scalars(self):
+            return _FakeScalars()
 
     class _FakeDB:
         async def execute(self, stmt):

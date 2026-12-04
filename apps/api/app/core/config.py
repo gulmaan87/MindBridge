@@ -76,7 +76,7 @@ class Settings(BaseSettings):
     )
     ai_chat_model: str = Field(default="gpt-4o-mini", alias="AI_CHAT_MODEL")
     ai_embedding_model: str = Field(
-        default="mindbridge-local-ngram-384", alias="AI_EMBEDDING_MODEL"
+        default="sentence-transformers/all-MiniLM-L6-v2", alias="AI_EMBEDDING_MODEL"
     )
     embedding_dimension: int = Field(default=384, alias="EMBEDDING_DIMENSION")
 

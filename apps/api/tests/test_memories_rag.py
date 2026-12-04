@@ -294,3 +294,47 @@ def test_pgvector_retrieval_and_db_backed_assistant_e2e():
         headers=_auth(elder_tok),
     )
     assert blocked_msg.status_code == 403
+
+
+def test_semantic_embedder_paraphrase_retrieval_and_reindex():
+    """Verify dense 384-dim all-MiniLM-L6-v2 matches paraphrased meaning and /memories/reindex."""
+    from app.integrations.ai.embeddings import SemanticEmbedder
+
+    embedder = SemanticEmbedder(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    texts = [
+        "How did Arthur earn a living before retirement?",
+        "He worked as a clockmaker repairing timepieces in Leeds.",
+        "He has a friendly golden retriever dog named Max.",
+    ]
+    vectors, model_name = embedder.embed_batch(texts)
+    assert model_name == "sentence-transformers/all-MiniLM-L6-v2"
+    assert len(vectors) == 3 and all(len(v) == 384 for v in vectors)
+
+    q_vec, work_vec, pet_vec = vectors
+    sim_work = sum(a * b for a, b in zip(q_vec, work_vec, strict=True))
+    sim_pet = sum(a * b for a, b in zip(q_vec, pet_vec, strict=True))
+    assert sim_work > sim_pet
+
+    # Re-index endpoint works for authorized owner and denies strangers (403)
+    elder_tok, elder_id = _register("reidx_elder", "Harold Senior", "ELDER")
+    stranger_tok, _ = _register("reidx_stranger", "Stranger", "CAREGIVER")
+    _grant_consent(elder_tok, "MEMORY_STORAGE")
+    client.post(
+        "/api/v1/memories",
+        json={"content": "Harold loves gardening every Sunday.", "memory_type": "INTERESTS"},
+        headers=_auth(elder_tok),
+    )
+
+    assert (
+        client.post(
+            f"/api/v1/memories/reindex?owner_user_id={elder_id}&force=true",
+            headers=_auth(stranger_tok),
+        ).status_code
+        == 403
+    )
+    reidx = client.post(
+        "/api/v1/memories/reindex?force=true",
+        headers=_auth(elder_tok),
+    )
+    assert reidx.status_code == 200, reidx.text
+    assert reidx.json()["updated_count"] >= 1

@@ -66,6 +66,23 @@ async def create_memory(
     return MemoryRead.model_validate(memory)
 
 
+@router.post(
+    "/reindex",
+    summary="Re-index non-archived memories with the active semantic embedding model",
+)
+async def reindex_memory_embeddings(
+    owner_user_id: uuid.UUID | None = Query(default=None),
+    force: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: MemoryService = Depends(get_memory_service),
+) -> dict[str, str | int]:
+    target_owner = owner_user_id or current_user.id
+    return await service.reindex_user_embeddings(
+        db, actor=current_user, owner_user_id=target_owner, force=force
+    )
+
+
 @router.get(
     "",
     response_model=MemoryListResponse,

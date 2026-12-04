@@ -12,7 +12,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app.integrations.ai.embeddings import compute_local_embedding
+from app.integrations.ai.embeddings import (
+    DEFAULT_EMBEDDING_DIM,
+    DEFAULT_SEMANTIC_MODEL,
+    get_semantic_embedder,
+)
 from app.integrations.ai.models import (
     EmbeddingRequest,
     EmbeddingResponse,
@@ -30,6 +34,8 @@ class LocalSLMProvider:
         base_model_name: str = "Qwen/Qwen2.5-0.5B-Instruct",
         adapter_path: str = "",
         device: str = "auto",
+        embedding_model_name: str = DEFAULT_SEMANTIC_MODEL,
+        embedding_dim: int = DEFAULT_EMBEDDING_DIM,
     ) -> None:
         self.base_model_name = base_model_name
         raw_adapter = adapter_path.strip()
@@ -39,6 +45,11 @@ class LocalSLMProvider:
                 raw_adapter = str(repo_candidate)
         self.adapter_path = raw_adapter
         self.requested_device = device
+        self._embedder = get_semantic_embedder(
+            model_name=embedding_model_name,
+            device=device,
+            dim=embedding_dim,
+        )
         self._lock = threading.Lock()
         self._model: Any = None
         self._tokenizer: Any = None
@@ -158,10 +169,12 @@ class LocalSLMProvider:
         return await asyncio.to_thread(self._generate_sync, request)
 
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        vectors = [compute_local_embedding(text) for text in request.texts]
+        vectors, model_ver = await asyncio.to_thread(
+            self._embedder.embed_batch, request.texts
+        )
         return EmbeddingResponse(
             embeddings=vectors,
-            model_version="mindbridge-local-ngram-384",
+            model_version=model_ver,
             provider="slm_local",
         )
 

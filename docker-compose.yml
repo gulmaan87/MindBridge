@@ -81,7 +81,7 @@ services:
       SLM_TEMPERATURE: 0.0
       SLM_TIMEOUT_SECONDS: 90.0
       EMBEDDING_DIMENSION: 384
-      AI_EMBEDDING_MODEL: mindbridge-local-ngram-384
+      AI_EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
       HF_HUB_OFFLINE: "1"
     volumes:
       - ./research/slm/checkpoints:/app/checkpoints:ro

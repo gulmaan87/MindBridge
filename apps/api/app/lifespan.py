@@ -4,6 +4,7 @@ Handles graceful startup, resource initialization, and shutdown
 without deprecated event decorators.
 """
 
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -26,8 +27,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         settings.debug,
     )
 
-    # Startup tasks (connection pool pre-warming attaches here)
+    # Startup tasks: pre-warm semantic embedder in background when running local SLM
+    warmup_task: asyncio.Task[object] | None = None
+    if settings.ai_gateway_provider == "slm_local" and settings.app_env != "test":
+        from app.integrations.ai.embeddings import get_semantic_embedder
+
+        embedder = get_semantic_embedder(
+            model_name=settings.ai_embedding_model,
+            device=settings.slm_device,
+            dim=settings.embedding_dimension,
+        )
+        warmup_task = asyncio.create_task(asyncio.to_thread(embedder.embed_batch, ["warmup"]))
+
     yield
+
+    if warmup_task is not None and not warmup_task.done():
+        warmup_task.cancel()
 
     # Shutdown tasks (graceful connection draining)
     logger.info("Shutting down %s gracefully", settings.app_name)

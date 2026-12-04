@@ -254,3 +254,63 @@ class MemoryService:
         await db.commit()
         await db.refresh(memory)
         return memory
+
+    async def reindex_user_embeddings(
+        self,
+        db: AsyncSession,
+        *,
+        actor: User,
+        owner_user_id: uuid.UUID,
+        force: bool = False,
+    ) -> dict[str, str | int]:
+        """Upgrade stale or missing pgvector embeddings for a user's active memories."""
+        await authorize_subject_access(
+            db,
+            actor,
+            owner_user_id,
+            PermissionType.VIEW_MEMORIES,
+            allow_self=True,
+        )
+        await require_active_consent(db, owner_user_id, ConsentType.MEMORY_STORAGE)
+
+        memories = (
+            await db.execute(
+                select(Memory).where(
+                    Memory.owner_user_id == owner_user_id,
+                    Memory.status != MemoryStatus.ARCHIVED.value,
+                )
+            )
+        ).scalars().all()
+
+        target_model = self._settings.ai_embedding_model
+        to_update: list[Memory] = []
+        for mem in memories:
+            emb = mem.embeddings[0] if mem.embeddings else None
+            if force or emb is None or emb.embedding_model != target_model:
+                to_update.append(mem)
+
+        if not to_update:
+            return {"updated_count": 0, "embedding_model": target_model}
+
+        texts = [f"{m.title + ': ' if m.title else ''}{m.content}" for m in to_update]
+        embed_resp = await self._gateway.embed(EmbeddingRequest(texts=texts))
+        for mem, text, vec in zip(to_update, texts, embed_resp.embeddings, strict=True):
+            c_hash = compute_content_hash(text)
+            if mem.embeddings:
+                emb_row = mem.embeddings[0]
+                emb_row.embedding_model = embed_resp.model_version
+                emb_row.embedding = vec
+                emb_row.content_hash = c_hash
+            else:
+                db.add(
+                    MemoryEmbedding(
+                        memory_id=mem.id,
+                        embedding_model=embed_resp.model_version,
+                        embedding_version="v1",
+                        content_hash=c_hash,
+                        embedding=vec,
+                    )
+                )
+
+        await db.commit()
+        return {"updated_count": len(to_update), "embedding_model": embed_resp.model_version}

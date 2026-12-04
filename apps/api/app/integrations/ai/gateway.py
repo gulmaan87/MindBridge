@@ -41,6 +41,8 @@ class AIGateway:
                 base_model_name=cfg.slm_base_model,
                 adapter_path=cfg.slm_adapter_path,
                 device=cfg.slm_device,
+                embedding_model_name=cfg.ai_embedding_model,
+                embedding_dim=cfg.embedding_dimension,
             )
         elif provider_name == "mock":
             provider = MockSLMProvider()
