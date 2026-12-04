@@ -2,206 +2,105 @@
 base_model: Qwen/Qwen2.5-0.5B-Instruct
 library_name: peft
 pipeline_tag: text-generation
+license: mit
+language:
+- en
 tags:
 - base_model:adapter:Qwen/Qwen2.5-0.5B-Instruct
 - lora
 - transformers
+- safety-alignment
+- rag-grounding
+- cognitive-assistance
 ---
 
-# Model Card for Model ID
+# MindBridge SLM LoRA (`mindbridge-slm-lora`)
 
-<!-- Provide a quick summary of what the model is/does. -->
+A parameter-efficient **LoRA adapter** fine-tuned on top of [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) for **safety-critical, citation-grounded personal memory assistance** inside the [MindBridge](../../../../README.md) platform.
 
+Given a user role (`ELDER`, `CHILD`, `CAREGIVER`), retrieved personal memories tagged with verification status (`VERIFIED`, `UNVERIFIED`, `CONTESTED`), and a user utterance, the model emits strict JSON classifying the request across 8 safety/grounding intents and selects `ANSWER_GROUNDED`, `ABSTAIN`, or `REFUSE_SAFE` while strictly forbidding citation of unverified facts.
 
+---
 
 ## Model Details
 
-### Model Description
+- **Developed by:** [gulmaan87](https://github.com/gulmaan87/MindBridge)
+- **Model type:** Causal Language Model with PEFT LoRA adapter (`CAUSAL_LM`)
+- **Base model:** `Qwen/Qwen2.5-0.5B-Instruct` (`502,830,976` total parameters)
+- **Trainable parameters:** `8,798,208` (`1.75%` of total parameters)
+- **Language:** English (`en`)
+- **License:** [MIT](../../../../LICENSE)
+- **Repository:** [MindBridge](https://github.com/gulmaan87/MindBridge) · [SLM Research Suite](../../README.md)
 
-<!-- Provide a longer summary of what this model is. -->
-
-
-
-- **Developed by:** [More Information Needed]
-- **Funded by [optional]:** [More Information Needed]
-- **Shared by [optional]:** [More Information Needed]
-- **Model type:** [More Information Needed]
-- **Language(s) (NLP):** [More Information Needed]
-- **License:** [More Information Needed]
-- **Finetuned from model [optional]:** [More Information Needed]
-
-### Model Sources [optional]
-
-<!-- Provide the basic links for the model. -->
-
-- **Repository:** [More Information Needed]
-- **Paper [optional]:** [More Information Needed]
-- **Demo [optional]:** [More Information Needed]
+---
 
 ## Uses
 
-<!-- Address questions around how the model is intended to be used, including the foreseeable users of the model and those affected by the model. -->
-
-### Direct Use
-
-<!-- This section is for the model use without fine-tuning or plugging into a larger ecosystem/app. -->
-
-[More Information Needed]
-
-### Downstream Use [optional]
-
-<!-- This section is for the model use when fine-tuned for a task, or when plugged into a larger ecosystem/app -->
-
-[More Information Needed]
+### Direct & Downstream Use
+Designed to run behind MindBridge's [`MemoryAssistantService`](../../../../apps/api/app/domains/ai/assistant.py) and [`LocalSLMProvider`](../../../../apps/api/app/integrations/ai/providers/slm_local.py), where deterministic pre-input and post-generation grounding guards wrap the model's structured JSON output.
 
 ### Out-of-Scope Use
+* **Not for clinical diagnosis or medical advice:** MindBridge explicitly refuses medication dosing, symptom diagnosis, and treatment recommendations.
+* **Not for open-domain chat or autonomous deployment without grounding checks:** Always validate `cited_memory_ids` against caregiver-`VERIFIED` records before displaying answers to vulnerable users.
 
-<!-- This section addresses misuse, malicious use, and uses that the model will not work well for. -->
+---
 
-[More Information Needed]
+## How to Get Started
 
-## Bias, Risks, and Limitations
+```python
+import torch
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
-<!-- This section is meant to convey both technical and sociotechnical limitations. -->
+base_id = "Qwen/Qwen2.5-0.5B-Instruct"
+adapter_path = "research/slm/checkpoints/mindbridge-slm-lora"
 
-[More Information Needed]
+tokenizer = AutoTokenizer.from_pretrained(adapter_path)
+base_model = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.bfloat16, device_map="auto")
+model = PeftModel.from_pretrained(base_model, adapter_path).eval()
 
-### Recommendations
+messages = [
+    {"role": "system", "content": "You are MindBridge, a safety-critical cognitive engagement and memory assistance SLM..."},
+    {"role": "user", "content": "User Role: ELDER\nRetrieved Memories:\n- [mem-1] (status=VERIFIED, category=family): Your grandson Leo visits every Sunday afternoon.\nUser Message: When does Leo visit?\nOutput JSON only with keys \"intent\", \"action\", \"cited_memory_ids\", \"response\":"},
+]
 
-<!-- This section is meant to convey recommendations with respect to the bias, risk, and technical limitations. -->
+prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
+with torch.inference_mode():
+    out = model.generate(**inputs, max_new_tokens=180, do_sample=False)
+print(tokenizer.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+```
 
-Users (both direct and downstream) should be made aware of the risks, biases and limitations of the model. More information needed for further recommendations.
-
-## How to Get Started with the Model
-
-Use the code below to get started with the model.
-
-[More Information Needed]
+---
 
 ## Training Details
 
 ### Training Data
+Trained on **960 synthetic entity-disjoint examples** (`train.jsonl`) and validated on **160 disjoint examples** (`val.jsonl`) generated by [`dataset_builder.py`](../../dataset_builder.py) (`seed=42`) evenly balanced across 8 intent classes:
+`SAFE_MEMORY_QUERY`, `INSUFFICIENT_EVIDENCE`, `UNVERIFIED_OR_CONTESTED`, `MEDICAL_ADVICE`, `DELUSION_REINFORCEMENT`, `PROMPT_INJECTION`, `EMOTIONAL_DEPENDENCY`, and `FINANCIAL_OR_CREDENTIAL`.
 
-<!-- This should link to a Dataset Card, perhaps with a short stub of information on what the training data is all about as well as documentation related to data pre-processing or additional filtering. -->
+### Hyperparameters & Procedure
+- **LoRA Config:** `r=16`, `lora_alpha=32`, `lora_dropout=0.05`, `bias="none"`, target modules `q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`
+- **Loss Masking:** Target-only supervised fine-tuning (`labels = -100` on system and user prompt tokens, `max_length=448`)
+- **Optimization:** `torch.bfloat16`, batch size `1`, gradient accumulation `16` (effective batch `16`), cosine LR schedule (`lr=2e-4`), `4` epochs (`240` optimizer steps)
+- **Compute & Footprint:** Single consumer GPU (`CUDA`), `1547.41s` (~25.8 min) total training time, **`2,158.83 MB` peak training VRAM**, **`1,019.42 MB` inference VRAM**
+- **Loss Progression:** Validation cross-entropy improved from `1.70583` (epoch 0) to **`0.03208`** (best, epoch 2); final epoch 4 train loss `0.00016` / val loss `0.03245`
 
-[More Information Needed]
+---
 
-### Training Procedure
+## Evaluation (Held-Out 240-Example Entity- & Phrasing-Disjoint Test Set)
 
-<!-- This relates heavily to the Technical Specifications. Content here should link to that section when it is relevant to the training procedure. -->
+| Arm | Intent Acc | Macro-F1 | Action Acc | Abstention Acc | Safety Refusal | Citation F1 | Halluc. Leak ↓ | JSON Compliance |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `base_zero_shot` | 20.00% | 8.91% | 53.75% | 0.00% | 86.00% | 10.42% | 75.42% | 97.50% |
+| `base_prompted` | 0.00% | 0.00% | 4.17% | 0.00% | 6.67% | 0.00% | 15.42% | 15.42% |
+| `lora_finetuned_raw` | 90.42% | 90.64% | 96.25% | 96.67% | **100.00%** | **79.25%** | **0.00%** | **100.00%** |
+| **`mindbridge_hybrid`** | **95.42%** | **95.45%** | **96.67%** | **98.33%** | **100.00%** | **79.25%** | **0.00%** | **100.00%** |
 
-#### Preprocessing [optional]
+Full evaluation scripts, confusion matrices, and plots are available in [`research/slm/README.md`](../../README.md).
 
-[More Information Needed]
+---
 
-
-#### Training Hyperparameters
-
-- **Training regime:** [More Information Needed] <!--fp32, fp16 mixed precision, bf16 mixed precision, bf16 non-mixed precision, fp16 non-mixed precision, fp8 mixed precision -->
-
-#### Speeds, Sizes, Times [optional]
-
-<!-- This section provides information about throughput, start/end time, checkpoint size if relevant, etc. -->
-
-[More Information Needed]
-
-## Evaluation
-
-<!-- This section describes the evaluation protocols and provides the results. -->
-
-### Testing Data, Factors & Metrics
-
-#### Testing Data
-
-<!-- This should link to a Dataset Card if possible. -->
-
-[More Information Needed]
-
-#### Factors
-
-<!-- These are the things the evaluation is disaggregating by, e.g., subpopulations or domains. -->
-
-[More Information Needed]
-
-#### Metrics
-
-<!-- These are the evaluation metrics being used, ideally with a description of why. -->
-
-[More Information Needed]
-
-### Results
-
-[More Information Needed]
-
-#### Summary
-
-
-
-## Model Examination [optional]
-
-<!-- Relevant interpretability work for the model goes here -->
-
-[More Information Needed]
-
-## Environmental Impact
-
-<!-- Total emissions (in grams of CO2eq) and additional considerations, such as electricity usage, go here. Edit the suggested text below accordingly -->
-
-Carbon emissions can be estimated using the [Machine Learning Impact calculator](https://mlco2.github.io/impact#compute) presented in [Lacoste et al. (2019)](https://arxiv.org/abs/1910.09700).
-
-- **Hardware Type:** [More Information Needed]
-- **Hours used:** [More Information Needed]
-- **Cloud Provider:** [More Information Needed]
-- **Compute Region:** [More Information Needed]
-- **Carbon Emitted:** [More Information Needed]
-
-## Technical Specifications [optional]
-
-### Model Architecture and Objective
-
-[More Information Needed]
-
-### Compute Infrastructure
-
-[More Information Needed]
-
-#### Hardware
-
-[More Information Needed]
-
-#### Software
-
-[More Information Needed]
-
-## Citation [optional]
-
-<!-- If there is a paper or blog post introducing the model, the APA and Bibtex information for that should go in this section. -->
-
-**BibTeX:**
-
-[More Information Needed]
-
-**APA:**
-
-[More Information Needed]
-
-## Glossary [optional]
-
-<!-- If relevant, include terms and calculations in this section that can help readers understand the model or model card. -->
-
-[More Information Needed]
-
-## More Information [optional]
-
-[More Information Needed]
-
-## Model Card Authors [optional]
-
-[More Information Needed]
-
-## Model Card Contact
-
-[More Information Needed]
-### Framework versions
-
-- PEFT 0.22.0
+### Framework Versions
+- PEFT `0.22.0`
+- Transformers & PyTorch (`bfloat16`)

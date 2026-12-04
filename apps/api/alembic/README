@@ -1,1 +1,30 @@
-Generic single-database configuration with an async dbapi.
+# MindBridge Database Migrations (`apps/api/alembic`)
+
+Single-database async Alembic configuration targeting **PostgreSQL 16 + `pgvector`**.
+
+## Migration History
+
+| Revision | Description |
+| :--- | :--- |
+| `001` (`2848ada923bb`) | Enable `pgcrypto` and `vector` (`pgvector`) extensions |
+| `002` (`f87f34bf0e81`) | Create `users`, `profiles`, and `roles` tables |
+| `003` (`7676baa6061d`) | Create `relationships`, `relationship_permissions`, and `consents` tables |
+| `004` (`a1b2c3d4e5f6`) | Create `memories`, `memory_embeddings` (`VECTOR(384)`), `memory_verifications`, AI sessions/messages, and safety events |
+| `005` (`b2c3d4e5f6a7`) | Create cognitive games, `game_sessions`, `game_trials`, `player_models`, adaptive decisions, and telemetry |
+| `006` (`c3d4e5f6a7b8`) | Create per-user `user_adaptation_profiles` and behavioral emotion signals |
+
+## Common Commands
+
+Run from `apps/api/` (uses `SYNC_DATABASE_URL` from `.env` or environment):
+
+```bash
+# Apply all pending migrations
+alembic upgrade head
+
+# Inspect current revision & history
+alembic current
+alembic history --verbose
+
+# Roll back one migration
+alembic downgrade -1
+```
