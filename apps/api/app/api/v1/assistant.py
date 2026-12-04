@@ -12,6 +12,7 @@ from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.security_state import enforce_rate_limit
 from app.db.session import get_db_session
+from app.domains.adaptation.service import UserAdaptationService
 from app.domains.ai.assistant import MemoryAssistantService
 from app.domains.ai.retrieval import MemoryRetrievalService, RetrievedMemory
 from app.domains.memories.authz import authorize_subject_access, require_active_consent
@@ -27,6 +28,7 @@ from app.models.memory import (
 )
 from app.models.relationship import PermissionType
 from app.models.user import User
+from app.schemas.adaptation import MessageFeedbackRequest, MessageFeedbackResponse
 from app.schemas.assistant import (
     AssistantMessageRequest,
     AssistantMessageResponse,
@@ -49,6 +51,10 @@ def get_assistant_service() -> MemoryAssistantService:
 
 def get_retrieval_service() -> MemoryRetrievalService:
     return MemoryRetrievalService()
+
+
+def get_adaptation_service() -> UserAdaptationService:
+    return UserAdaptationService()
 
 
 @router.get("/health", response_model=ProviderHealth)
@@ -114,6 +120,7 @@ async def send_assistant_message(
     current_user: User = Depends(get_current_user),
     service: MemoryAssistantService = Depends(get_assistant_service),
     retrieval: MemoryRetrievalService = Depends(get_retrieval_service),
+    adaptation: UserAdaptationService = Depends(get_adaptation_service),
 ) -> AssistantMessageResponse:
     """Send a message through pgvector retrieval + MindBridge AI Gateway & SLM pipeline."""
     session_row = (
@@ -148,6 +155,9 @@ async def send_assistant_message(
     )
     await require_active_consent(db, session_row.subject_user_id, ConsentType.AI_PROCESSING)
 
+    # Load strictly isolated per-user behavioral/emotional adaptation profile
+    user_profile = await adaptation.get_or_create_profile(db, session_row.subject_user_id)
+
     # Authoritatively retrieve scoped memories from PostgreSQL/pgvector only (never trust client context)
     retrieved_hits: list[RetrievedMemory] = await retrieval.retrieve(
         db,
@@ -155,6 +165,8 @@ async def send_assistant_message(
         subject_user_id=session_row.subject_user_id,
         query=payload.message,
         max_results=payload.max_retrieved_memories,
+        comfort_categories=user_profile.comfort_categories,
+        sensitive_categories=user_profile.sensitive_categories,
     )
     context_memories = [hit.to_context_dict() for hit in retrieved_hits]
 
@@ -173,6 +185,7 @@ async def send_assistant_message(
         user_role=session_row.context_type,
         user_message=payload.message,
         memories=context_memories,
+        adaptation_context=user_profile.profile_summary,
         request_id=request_id,
     )
 
@@ -193,7 +206,6 @@ async def send_assistant_message(
     await db.flush()
 
     cited_set = set(result["cited_memory_ids"])
-    settings = get_settings()
     for hit in retrieved_hits:
         db.add(
             AIRetrieval(
@@ -224,6 +236,20 @@ async def send_assistant_message(
             )
         )
 
+    updated_profile = await adaptation.record_assistant_turn(
+        db,
+        subject_user_id=session_row.subject_user_id,
+        ai_session_id=session_row.id,
+        ai_message_id=assistant_msg.id,
+        user_message=payload.message,
+        cited_memory_ids=result["cited_memory_ids"],
+        action=result["action"],
+        exclude_message_id=user_msg.id,
+    )
+    result["metadata"]["preferred_tone"] = updated_profile.preferred_tone
+    result["metadata"]["preferred_speech_rate"] = updated_profile.preferred_speech_rate
+    result["metadata"]["dominant_mood"] = updated_profile.dominant_mood
+
     await db.commit()
 
     return AssistantMessageResponse(
@@ -236,4 +262,29 @@ async def send_assistant_message(
         grounding=result["grounding"],
         safety=result["safety"],
         metadata=result["metadata"],
+    )
+
+
+@router.post("/messages/{message_id}/feedback", response_model=MessageFeedbackResponse)
+async def submit_assistant_feedback(
+    message_id: uuid.UUID,
+    payload: MessageFeedbackRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    adaptation: UserAdaptationService = Depends(get_adaptation_service),
+) -> MessageFeedbackResponse:
+    """Capture 👍/😕 memory-response feedback and update per-user adaptation profile."""
+    profile = await adaptation.record_feedback(
+        db,
+        actor=current_user,
+        message_id=message_id,
+        helpful=payload.helpful,
+        note=payload.note,
+    )
+    return MessageFeedbackResponse(
+        message_id=message_id,
+        helpful=payload.helpful,
+        preferred_tone=profile.preferred_tone,
+        preferred_speech_rate=profile.preferred_speech_rate,
+        dominant_mood=profile.dominant_mood,
     )

@@ -95,6 +95,7 @@ class MemoryAssistantService:
         user_role: str,
         user_message: str,
         memories: list[dict[str, Any]],
+        adaptation_context: str | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any]:
         """Run full MindBridge AI safety + SLM + grounding pipeline."""
@@ -156,12 +157,17 @@ class MemoryAssistantService:
 
         stages.extend(["SAFETY_CHECKED", "RETRIEVED"])
 
-        # 3. Call SLM via centralized AI Gateway
+        # 3. Call SLM via centralized AI Gateway (preserve exact trained user prompt template)
         prompt = _format_context_prompt(user_role, memories, user_message)
+        system_content = (
+            f"{SLM_SYSTEM_PROMPT}\nPersonalization: {adaptation_context}"
+            if adaptation_context
+            else SLM_SYSTEM_PROMPT
+        )
         llm_resp = await self._gateway.generate(
             LLMRequest(
                 messages=[
-                    LLMMessage(role="system", content=SLM_SYSTEM_PROMPT),
+                    LLMMessage(role="system", content=system_content),
                     LLMMessage(role="user", content=prompt),
                 ],
                 max_new_tokens=self._settings.slm_max_new_tokens,

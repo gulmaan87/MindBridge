@@ -5,6 +5,12 @@ can detect all table schemas.
 (Backend Project Structure §15)
 """
 
+from app.models.adaptation import (
+    CommunicationTone,
+    DetectedEmotion,
+    UserAdaptationProfile,
+    UserBehaviorSignal,
+)
 from app.models.consent import Consent, ConsentType
 from app.models.game import (
     AdaptiveDecision,
@@ -46,15 +52,17 @@ from app.models.relationship import (
 from app.models.user import Profile, ProfileType, Role, User, UserRole, UserStatus
 
 __all__ = [
-    "AdaptiveDecision",
     "AIMessage",
     "AIMessageRole",
     "AIRetrieval",
     "AISafetyEvent",
     "AISession",
+    "AdaptiveDecision",
     "CognitiveDomain",
+    "CommunicationTone",
     "Consent",
     "ConsentType",
+    "DetectedEmotion",
     "Game",
     "GameResult",
     "GameSession",
@@ -81,6 +89,8 @@ __all__ = [
     "TelemetryEvent",
     "TrialStatus",
     "User",
+    "UserAdaptationProfile",
+    "UserBehaviorSignal",
     "UserPreference",
     "UserRole",
     "UserStatus",

@@ -52,6 +52,8 @@ class MemoryRetrievalService:
         query: str,
         max_results: int = 5,
         allowed_statuses: list[str] | None = None,
+        comfort_categories: dict[str, int] | None = None,
+        sensitive_categories: dict[str, int] | None = None,
     ) -> list[RetrievedMemory]:
         """Authorize access + AI_PROCESSING consent, then rank memories via pgvector cosine similarity."""
         await authorize_subject_access(
@@ -95,7 +97,15 @@ class MemoryRetrievalService:
         rows = (await db.execute(stmt)).all()
 
         results: list[RetrievedMemory] = []
-        # Prioritize VERIFIED memories first among top-k results, preserving similarity order
+        # Prioritize VERIFIED memories first, then boost comforting categories and gently demote sensitive ones for this user
+        comfort = comfort_categories or {}
+        sensitive = sensitive_categories or {}
+
+        def _affinity_boost(mem: Memory) -> float:
+            pos = min(3, int(comfort.get(mem.memory_type, 0))) * 0.03
+            neg = min(3, int(sensitive.get(mem.memory_type, 0))) * 0.02
+            return pos - neg
+
         scored = [
             (
                 mem,
@@ -104,7 +114,10 @@ class MemoryRetrievalService:
             for mem, dist in rows
         ]
         scored.sort(
-            key=lambda item: (0 if item[0].status == MemoryStatus.VERIFIED.value else 1, -item[1])
+            key=lambda item: (
+                0 if item[0].status == MemoryStatus.VERIFIED.value else 1,
+                -(item[1] + _affinity_boost(item[0])),
+            )
         )
 
         for rank, (mem, sim) in enumerate(scored, start=1):

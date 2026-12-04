@@ -105,3 +105,9 @@ Thumbs.db
 # Specifications & Documentation (Local Only)
 # ------------------------------------------------------------------------------
 docs/
+
+# Playwright reports, TS build cache, and local external folders
+apps/web/playwright-report/
+apps/web/test-results/
+*.tsbuildinfo
+ponytail/
