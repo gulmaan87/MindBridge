@@ -11,12 +11,28 @@ const config: Config = {
   theme: {
     container: {
       center: true,
-      padding: "2rem",
+      padding: {
+        DEFAULT: "1rem",
+        sm: "1.5rem",
+        lg: "2rem",
+      },
       screens: {
-        "2xl": "1400px",
+        "2xl": "1200px",
       },
     },
     extend: {
+      fontFamily: {
+        sans: [
+          "Inter",
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Segoe UI",
+          "Roboto",
+          "sans-serif",
+        ],
+      },
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
@@ -31,10 +47,18 @@ const config: Config = {
           DEFAULT: "hsl(var(--secondary))",
           foreground: "hsl(var(--secondary-foreground))",
         },
+        earth: "hsl(var(--color-earth))",
+        sand: "hsl(var(--color-sand))",
+        terracotta: "hsl(var(--color-terracotta))",
+        beige: "hsl(var(--color-background-secondary))",
+        olive: "hsl(var(--color-olive))",
         destructive: {
           DEFAULT: "hsl(var(--destructive))",
           foreground: "hsl(var(--destructive-foreground))",
         },
+        success: "hsl(var(--success))",
+        warning: "hsl(var(--warning))",
+        info: "hsl(var(--info))",
         muted: {
           DEFAULT: "hsl(var(--muted))",
           foreground: "hsl(var(--muted-foreground))",
@@ -47,20 +71,6 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        // Experience-specific semantic accents (Doc #11)
-        elder: {
-          DEFAULT: "hsl(var(--elder-primary))",
-          surface: "hsl(var(--elder-surface))",
-          contrast: "hsl(var(--elder-contrast))",
-        },
-        child: {
-          DEFAULT: "hsl(var(--child-primary))",
-          playful: "hsl(var(--child-playful))",
-        },
-        caregiver: {
-          DEFAULT: "hsl(var(--caregiver-primary))",
-          subtle: "hsl(var(--caregiver-subtle))",
-        },
       },
       borderRadius: {
         lg: "var(--radius)",
@@ -68,12 +78,12 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       minHeight: {
-        "touch-elder": "48px",
-        "touch-base": "44px",
+        "touch-elder": "52px",
+        "touch-base": "48px",
       },
       minWidth: {
-        "touch-elder": "48px",
-        "touch-base": "44px",
+        "touch-elder": "52px",
+        "touch-base": "48px",
       },
     },
   },

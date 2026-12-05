@@ -1,19 +1,56 @@
+import { Archive, CheckCircle2, Clock, AlertCircle } from "lucide-react";
+
+import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import type { MemoryStatus } from "@/types/api";
 
-const STATUS_STYLES: Record<MemoryStatus, string> = {
-  VERIFIED: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  UNVERIFIED: "border-amber-300 bg-amber-50 text-amber-800",
-  CONTESTED: "border-rose-300 bg-rose-50 text-rose-800",
-  ARCHIVED: "border-border bg-secondary text-muted-foreground",
+const STATUS_META: Record<
+  MemoryStatus,
+  {
+    tone: BadgeTone;
+    technicalLabel: string;
+    plainLabel: string;
+    icon: typeof CheckCircle2;
+  }
+> = {
+  VERIFIED: {
+    tone: "success",
+    technicalLabel: "VERIFIED",
+    plainLabel: "Confirmed",
+    icon: CheckCircle2,
+  },
+  UNVERIFIED: {
+    tone: "warning",
+    technicalLabel: "UNVERIFIED",
+    plainLabel: "Pending Review",
+    icon: Clock,
+  },
+  CONTESTED: {
+    tone: "danger",
+    technicalLabel: "CONTESTED",
+    plainLabel: "Needs Check",
+    icon: AlertCircle,
+  },
+  ARCHIVED: {
+    tone: "neutral",
+    technicalLabel: "ARCHIVED",
+    plainLabel: "Archived",
+    icon: Archive,
+  },
 };
 
-export function MemoryBadge({ status }: { status: MemoryStatus }) {
-  const cls = STATUS_STYLES[status] ?? STATUS_STYLES.UNVERIFIED;
+export function MemoryBadge({
+  status,
+  variant = "technical",
+}: {
+  status: MemoryStatus;
+  variant?: "technical" | "plain";
+}) {
+  const meta = STATUS_META[status] ?? STATUS_META.UNVERIFIED;
+  const Icon = meta.icon;
   return (
-    <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide ${cls}`}
-    >
-      {status}
-    </span>
+    <Badge tone={meta.tone}>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{variant === "plain" ? meta.plainLabel : meta.technicalLabel}</span>
+    </Badge>
   );
 }
