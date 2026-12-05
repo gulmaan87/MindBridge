@@ -9,6 +9,7 @@ Implements:
 """
 
 import logging
+import secrets
 import uuid
 from datetime import UTC, datetime
 
@@ -28,18 +29,31 @@ from app.core.security import (
     verify_password,
 )
 from app.core.security_state import (
+    consume_pairing_code,
+    create_pairing_code,
     enforce_rate_limit,
     get_client_ip,
     is_token_revoked,
     revoke_token_jti,
 )
 from app.db.session import get_db_session
+from app.models.consent import Consent, ConsentType
+from app.models.relationship import (
+    PermissionType,
+    Relationship,
+    RelationshipPermission,
+    RelationshipStatus,
+)
 from app.models.user import Profile, ProfileType, Role, User, UserStatus
 from app.schemas.auth import (
     AuthResponse,
+    CaregiverCreatePatientRequest,
     CurrentUserResponse,
     LoginRequest,
     LogoutRequest,
+    PairExchangeRequest,
+    PairingCodeCreateRequest,
+    PairingCodeResponse,
     ProfileResponse,
     RefreshTokenRequest,
     RegisterRequest,
@@ -388,6 +402,241 @@ async def assign_user_role(
             for p in user.profiles
         ],
         created_at=user.created_at,
+    )
+
+
+_MANAGED_PATIENT_PERMISSIONS = (
+    PermissionType.VIEW_MEMORIES,
+    PermissionType.CREATE_MEMORY,
+    PermissionType.VERIFY_MEMORY,
+    PermissionType.EDIT_MEMORY,
+    PermissionType.ARCHIVE_MEMORY,
+    PermissionType.VIEW_PROGRESS,
+    PermissionType.VIEW_SESSIONS,
+    PermissionType.VIEW_AI_ACTIVITY,
+    PermissionType.VIEW_SAFETY_EVENTS,
+)
+_MANAGED_DEFAULT_CONSENTS = (
+    ConsentType.MEMORY_STORAGE,
+    ConsentType.AI_PROCESSING,
+    ConsentType.VOICE_PROCESSING,
+    ConsentType.CAREGIVER_ACCESS,
+)
+
+
+def _assert_caregiver_actor(user: User) -> None:
+    role_names = {r.name for r in user.roles}
+    if not ({ProfileType.CAREGIVER.value, ProfileType.ADMIN.value} & role_names):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only caregiver or admin accounts can manage patient pairing.",
+        )
+
+
+@router.post(
+    "/auth/caregiver/patients",
+    response_model=PairingCodeResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a managed patient profile and issue a 6-digit pairing code",
+)
+async def caregiver_create_patient(
+    payload: CaregiverCreatePatientRequest,
+    db: AsyncSession = Depends(get_db_session),
+    caregiver: User = Depends(get_current_user),
+) -> PairingCodeResponse:
+    """Allow an authenticated caregiver to onboard a dependent without patient passwords."""
+    _assert_caregiver_actor(caregiver)
+    if payload.profile_type not in {ProfileType.ELDER, ProfileType.CHILD}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Managed patient accounts must use ELDER or CHILD profile_type.",
+        )
+
+    role_name = payload.profile_type.value
+    role = (
+        await db.execute(select(Role).where(Role.name == role_name))
+    ).scalar_one_or_none()
+    if role is None:
+        role = Role(name=role_name, description=f"Default role for {role_name} persona")
+        db.add(role)
+        await db.flush()
+
+    placeholder_email = f"paired-{uuid.uuid4().hex[:12]}@patient.mindbridge.local"
+    patient_user = User(
+        email=placeholder_email,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        status=UserStatus.ACTIVE.value,
+        email_verified=False,
+    )
+    patient_user.roles.append(role)
+    db.add(patient_user)
+    await db.flush()
+
+    patient_profile = Profile(
+        user_id=patient_user.id,
+        profile_type=role_name,
+        display_name=payload.display_name.strip(),
+        timezone="UTC",
+        language="en",
+    )
+    db.add(patient_profile)
+    await db.flush()
+
+    rel = Relationship(
+        subject_user_id=patient_user.id,
+        related_user_id=caregiver.id,
+        relationship_type=payload.relationship_type.value,
+        status=RelationshipStatus.ACTIVE.value,
+    )
+    for perm in _MANAGED_PATIENT_PERMISSIONS:
+        rel.permissions.append(
+            RelationshipPermission(permission=perm.value, granted=True)
+        )
+    db.add(rel)
+    await db.flush()
+
+    if payload.grant_default_consents:
+        now = datetime.now(UTC)
+        for ctype in _MANAGED_DEFAULT_CONSENTS:
+            db.add(
+                Consent(
+                    user_id=patient_user.id,
+                    consent_type=ctype.value,
+                    version="1.0",
+                    granted=True,
+                    granted_at=now,
+                    metadata_payload={
+                        "setup_mode": "caregiver_managed_onboarding",
+                        "caregiver_user_id": str(caregiver.id),
+                    },
+                )
+            )
+        await db.flush()
+
+    ttl_seconds = 900
+    pairing_code = await create_pairing_code(
+        patient_user_id=str(patient_user.id),
+        caregiver_user_id=str(caregiver.id),
+        ttl_seconds=ttl_seconds,
+    )
+
+    return PairingCodeResponse(
+        pairing_code=pairing_code,
+        subject_user_id=patient_user.id,
+        subject_display_name=patient_profile.display_name,
+        expires_in_seconds=ttl_seconds,
+        relationship_id=rel.id,
+    )
+
+
+@router.post(
+    "/auth/pairing-code",
+    response_model=PairingCodeResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Generate a 6-digit pairing code for an active linked patient",
+)
+async def create_dependent_pairing_code(
+    payload: PairingCodeCreateRequest,
+    db: AsyncSession = Depends(get_db_session),
+    caregiver: User = Depends(get_current_user),
+) -> PairingCodeResponse:
+    """Issue a short-lived device pairing code for an active caregiver-subject link."""
+    _assert_caregiver_actor(caregiver)
+    rel = (
+        await db.execute(
+            select(Relationship).where(
+                Relationship.subject_user_id == payload.subject_user_id,
+                Relationship.related_user_id == caregiver.id,
+                Relationship.status == RelationshipStatus.ACTIVE.value,
+            )
+        )
+    ).scalar_one_or_none()
+    if rel is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Active caregiver relationship required to pair this patient device.",
+        )
+
+    subject = (
+        await db.execute(select(User).where(User.id == payload.subject_user_id))
+    ).scalar_one_or_none()
+    if subject is None or subject.status != UserStatus.ACTIVE.value:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Patient account not found or inactive.",
+        )
+
+    display_name = (
+        subject.profiles[0].display_name if subject.profiles else subject.email
+    )
+    ttl_seconds = 900
+    pairing_code = await create_pairing_code(
+        patient_user_id=str(subject.id),
+        caregiver_user_id=str(caregiver.id),
+        ttl_seconds=ttl_seconds,
+    )
+    return PairingCodeResponse(
+        pairing_code=pairing_code,
+        subject_user_id=subject.id,
+        subject_display_name=display_name,
+        expires_in_seconds=ttl_seconds,
+        relationship_id=rel.id,
+    )
+
+
+@router.post(
+    "/auth/pair",
+    response_model=AuthResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Exchange a 6-digit pairing code for patient device session tokens",
+)
+async def exchange_pairing_code(
+    payload: PairExchangeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> AuthResponse:
+    """Authenticate a patient device using a single-use caregiver pairing code."""
+    client_ip = get_client_ip(request)
+    await enforce_rate_limit(
+        bucket=f"pair:{client_ip}",
+        max_requests=20,
+        window_seconds=settings.rate_limit_auth_window_seconds,
+    )
+
+    consumed = await consume_pairing_code(payload.pairing_code)
+    if not consumed:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired pairing code.",
+        )
+
+    patient_id = uuid.UUID(consumed["patient_user_id"])
+    user = (
+        await db.execute(select(User).where(User.id == patient_id))
+    ).scalar_one_or_none()
+    if not user or user.status != UserStatus.ACTIVE.value:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Patient account inactive or unavailable.",
+        )
+
+    user.last_login_at = datetime.now(UTC)
+    await db.flush()
+
+    user_roles = [r.name for r in user.roles]
+    access_token = create_access_token(subject=user.id, roles=user_roles)
+    refresh_token = create_refresh_token(subject=user.id)
+
+    return AuthResponse(
+        user=UserSummary(
+            id=user.id,
+            email=user.email,
+            status=user.status,
+        ),
+        access_token=access_token,
+        refresh_token=refresh_token,
+        token_type="bearer",
+        expires_in=settings.access_token_expire_minutes * 60,
     )
 
 

@@ -178,3 +178,74 @@ def test_get_current_user_unauthorized():
         "/api/v1/auth/me", headers={"Authorization": "Bearer invalid.fake.token"}
     )
     assert resp2.status_code == 401
+
+
+def test_caregiver_creates_patient_and_pairs_device_single_use():
+    """Caregiver can create a managed Elder profile and pair a device without passwords."""
+    cg_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": _e("cg_onboard"),
+            "password": "CaregiverPassword123!",
+            "display_name": "Clara Onboarder",
+            "profile_type": "CAREGIVER",
+        },
+    )
+    assert cg_reg.status_code == 201
+    cg_token = cg_reg.json()["access_token"]
+
+    # Create managed Elder profile + initial 6-digit pairing code
+    create_resp = client.post(
+        "/api/v1/auth/caregiver/patients",
+        headers={"Authorization": f"Bearer {cg_token}"},
+        json={"display_name": "Harold Managed", "profile_type": "ELDER"},
+    )
+    assert create_resp.status_code == 201
+    pair_info = create_resp.json()
+    code = pair_info["pairing_code"]
+    assert len(code) == 6
+    assert code.isdigit()
+    assert pair_info["subject_display_name"] == "Harold Managed"
+
+    # Unauthenticated device exchanges pairing code for JWTs
+    pair_resp = client.post(
+        "/api/v1/auth/pair",
+        json={"pairing_code": code},
+    )
+    assert pair_resp.status_code == 200
+    pair_tokens = pair_resp.json()
+    assert pair_tokens["user"]["id"] == pair_info["subject_user_id"]
+    assert "access_token" in pair_tokens
+    assert "refresh_token" in pair_tokens
+
+    # Single-use enforcement: replay of same code must fail 401
+    replay_resp = client.post(
+        "/api/v1/auth/pair",
+        json={"pairing_code": code},
+    )
+    assert replay_resp.status_code == 401
+
+    # Paired elder /auth/me works cleanly and defaults consents are active
+    elder_me = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {pair_tokens['access_token']}"},
+    )
+    assert elder_me.status_code == 200
+    assert elder_me.json()["profiles"][0]["display_name"] == "Harold Managed"
+
+    # Elder cannot use pairing-code generator endpoints (403)
+    forbidden_resp = client.post(
+        "/api/v1/auth/caregiver/patients",
+        headers={"Authorization": f"Bearer {pair_tokens['access_token']}"},
+        json={"display_name": "Unauthorized", "profile_type": "ELDER"},
+    )
+    assert forbidden_resp.status_code == 403
+
+    # Caregiver can issue another fresh code for the existing linked dependent
+    reissue_resp = client.post(
+        "/api/v1/auth/pairing-code",
+        headers={"Authorization": f"Bearer {cg_token}"},
+        json={"subject_user_id": pair_info["subject_user_id"]},
+    )
+    assert reissue_resp.status_code == 201
+    assert len(reissue_resp.json()["pairing_code"]) == 6

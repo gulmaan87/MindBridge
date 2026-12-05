@@ -8,6 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.models.relationship import RelationshipType
 from app.models.user import ProfileType
 
 
@@ -104,3 +105,34 @@ class RoleAssignRequest(BaseModel):
     """Admin-only role assignment payload."""
 
     role_name: ProfileType
+
+
+class CaregiverCreatePatientRequest(BaseModel):
+    """Payload for a caregiver creating a managed patient profile & pairing code."""
+
+    display_name: str = Field(..., min_length=1, max_length=255)
+    profile_type: ProfileType = Field(default=ProfileType.ELDER)
+    relationship_type: RelationshipType = Field(default=RelationshipType.CAREGIVER)
+    grant_default_consents: bool = Field(default=True)
+
+
+class PairingCodeCreateRequest(BaseModel):
+    """Payload for generating a pairing code for an existing linked patient."""
+
+    subject_user_id: uuid.UUID
+
+
+class PairingCodeResponse(BaseModel):
+    """Short-lived single-use device pairing code response."""
+
+    pairing_code: str
+    subject_user_id: uuid.UUID
+    subject_display_name: str
+    expires_in_seconds: int = 900
+    relationship_id: uuid.UUID | None = None
+
+
+class PairExchangeRequest(BaseModel):
+    """Unauthenticated device pairing code exchange payload."""
+
+    pairing_code: str = Field(..., min_length=6, max_length=12)

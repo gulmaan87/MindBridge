@@ -8,7 +8,9 @@ unit tests), logging a warning once.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import secrets
 import time
 
 import redis.asyncio as aioredis
@@ -23,6 +25,7 @@ _redis_clients: dict[tuple[int, str], aioredis.Redis] = {}
 # Fallback in-memory stores used strictly when Redis is unreachable
 _mem_counters: dict[str, tuple[int, float]] = {}
 _mem_revoked: dict[str, float] = {}
+_mem_pairing_codes: dict[str, tuple[str, float]] = {}
 _mem_warned = False
 
 
@@ -140,7 +143,66 @@ async def is_token_revoked(jti: str | None) -> bool:
     return True
 
 
+async def create_pairing_code(
+    *,
+    patient_user_id: str,
+    caregiver_user_id: str,
+    ttl_seconds: int = 900,
+) -> str:
+    """Create a short-lived single-use 6-digit device pairing code."""
+    payload = json.dumps(
+        {
+            "patient_user_id": patient_user_id,
+            "caregiver_user_id": caregiver_user_id,
+        }
+    )
+    r = await _get_redis()
+    for _ in range(8):
+        code = f"{secrets.randbelow(900000) + 100000}"
+        key = f"pair_code:{code}"
+        if r is not None:
+            try:
+                created = await r.set(key, payload, ex=ttl_seconds, nx=True)
+                if created:
+                    return code
+                continue
+            except (aioredis.RedisError, OSError) as exc:
+                logger.warning("Redis pairing store fallback triggered: %s", exc)
+        now = time.monotonic()
+        existing = _mem_pairing_codes.get(key)
+        if existing is None or now >= existing[1]:
+            _mem_pairing_codes[key] = (payload, now + ttl_seconds)
+            return code
+    raise RuntimeError("Could not allocate unique pairing code.")
+
+
+async def consume_pairing_code(code: str) -> dict[str, str] | None:
+    """Consume a 6-digit pairing code once, returning its bound IDs or None."""
+    normalized = "".join(ch for ch in code if ch.isdigit())
+    if len(normalized) != 6:
+        return None
+    key = f"pair_code:{normalized}"
+    r = await _get_redis()
+    if r is not None:
+        try:
+            raw = await r.getdel(key)
+            if raw:
+                return json.loads(raw)
+            return None
+        except (aioredis.RedisError, OSError) as exc:
+            logger.warning("Redis pairing consume fallback triggered: %s", exc)
+
+    entry = _mem_pairing_codes.pop(key, None)
+    if entry is None:
+        return None
+    raw_payload, expires_at = entry
+    if time.monotonic() >= expires_at:
+        return None
+    return json.loads(raw_payload)
+
+
 def _clear_local_state_for_tests() -> None:
     """Clear in-memory fallback counters (test helper)."""
     _mem_counters.clear()
     _mem_revoked.clear()
+    _mem_pairing_codes.clear()
