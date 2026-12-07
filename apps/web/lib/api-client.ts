@@ -24,6 +24,8 @@ import type {
   MemoryListResponse,
   MemoryRead,
   MemoryRetrieveResponse,
+  MessageFeedbackResponse,
+  PairingCodeResponse,
   PlayerModelResponse,
   ProfileType,
   ReadinessResponse,
@@ -33,6 +35,8 @@ import type {
   ResearchDatasetsResponse,
   SafetyEventFeedResponse,
   SessionCompleteResponse,
+  TokenRefreshResponse,
+  UserAdaptationSummaryResponse,
   SessionHistoryItem,
   TrialCreateResponse,
   TrialSubmitResponse,
@@ -180,6 +184,51 @@ export async function loginUser(payload: {
   return apiFetch<AuthResponse>("/api/v1/auth/login", {
     method: "POST",
     body: payload,
+  });
+}
+
+export async function refreshAuthSession(
+  refreshToken: string
+): Promise<ApiResult<TokenRefreshResponse>> {
+  return apiFetch<TokenRefreshResponse>("/api/v1/auth/refresh", {
+    method: "POST",
+    body: { refresh_token: refreshToken },
+  });
+}
+
+export async function caregiverCreatePatient(
+  token: string,
+  payload: {
+    display_name: string;
+    profile_type?: "ELDER" | "CHILD";
+    relationship_type?: "CAREGIVER" | "PARENT" | "GUARDIAN";
+    grant_default_consents?: boolean;
+  }
+): Promise<ApiResult<PairingCodeResponse>> {
+  return apiFetch<PairingCodeResponse>("/api/v1/auth/caregiver/patients", {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+export async function createPairingCode(
+  token: string,
+  subjectUserId: string
+): Promise<ApiResult<PairingCodeResponse>> {
+  return apiFetch<PairingCodeResponse>("/api/v1/auth/pairing-code", {
+    method: "POST",
+    token,
+    body: { subject_user_id: subjectUserId },
+  });
+}
+
+export async function pairDeviceWithCode(
+  pairingCode: string
+): Promise<ApiResult<AuthResponse>> {
+  return apiFetch<AuthResponse>("/api/v1/auth/pair", {
+    method: "POST",
+    body: { pairing_code: pairingCode },
   });
 }
 
@@ -471,6 +520,34 @@ export async function fetchSafetyEvents(
   params.set("limit", String(limit));
   return apiFetch<SafetyEventFeedResponse>(
     `/api/v1/dashboard/safety-events?${params.toString()}`,
+    { token }
+  );
+}
+
+export async function submitAssistantFeedback(
+  token: string,
+  messageId: string,
+  helpful: boolean
+): Promise<ApiResult<MessageFeedbackResponse>> {
+  return apiFetch<MessageFeedbackResponse>(
+    `/api/v1/assistant/messages/${encodeURIComponent(messageId)}/feedback`,
+    {
+      method: "POST",
+      token,
+      body: { helpful },
+    }
+  );
+}
+
+export async function fetchAdaptationSummary(
+  token: string,
+  subjectUserId?: string
+): Promise<ApiResult<UserAdaptationSummaryResponse>> {
+  const qs = subjectUserId
+    ? `?subject_user_id=${encodeURIComponent(subjectUserId)}`
+    : "";
+  return apiFetch<UserAdaptationSummaryResponse>(
+    `/api/v1/dashboard/adaptation${qs}`,
     { token }
   );
 }

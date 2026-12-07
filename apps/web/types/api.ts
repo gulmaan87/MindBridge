@@ -73,6 +73,21 @@ export interface AuthResponse {
   expires_in: number;
 }
 
+export interface TokenRefreshResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface PairingCodeResponse {
+  pairing_code: string;
+  subject_user_id: string;
+  subject_display_name: string;
+  expires_in_seconds: number;
+  relationship_id: string | null;
+}
+
 export interface CurrentUserResponse {
   id: string;
   email: string;
@@ -366,6 +381,45 @@ export interface SafetyEventRead {
 export interface SafetyEventFeedResponse {
   items: SafetyEventRead[];
   total: number;
+}
+
+// ─── Per-User Behavioral, Emotional & Memory Adaptation ─────────────────────
+
+export interface MessageFeedbackResponse {
+  message_id: string;
+  helpful: boolean;
+  preferred_tone: string;
+  preferred_speech_rate: number;
+  dominant_mood: string;
+}
+
+export interface BehaviorSignalRead {
+  id: string;
+  signal_source: string;
+  detected_emotion: string;
+  feedback_score: number | null;
+  memory_category: string | null;
+  is_repeated_query: boolean;
+  hour_of_day: number;
+  created_at: string;
+}
+
+export interface UserAdaptationSummaryResponse {
+  user_id: string;
+  preferred_tone: string;
+  preferred_speech_rate: number;
+  dominant_mood: string;
+  comfort_categories: Record<string, number>;
+  sensitive_categories: Record<string, number>;
+  peak_engagement_hours: Record<string, number>;
+  repeated_query_count: number;
+  evening_confusion_count: number;
+  total_interactions: number;
+  positive_feedback_count: number;
+  negative_feedback_count: number;
+  profile_summary: string;
+  recent_signals: BehaviorSignalRead[];
+  notice: string;
 }
 
 // ─── Research De-identified Export (ADR-016) ─────────────────────────────────
