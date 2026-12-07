@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
 import { ElderAssistantPanel } from "@/components/ElderAssistantPanel";
 import {
-  fetchAssistantHealth,
   fetchCurrentUser,
   listConsents,
   listMemories,
@@ -12,7 +11,25 @@ import {
 import { getAccessToken } from "@/lib/session";
 import type { ProfileType } from "@/types/api";
 
-export default async function ElderPage() {
+export type ElderView = "home" | "talk" | "memories" | "help" | "settings";
+
+function normalizeElderView(raw?: string): ElderView {
+  if (
+    raw === "talk" ||
+    raw === "memories" ||
+    raw === "help" ||
+    raw === "settings"
+  ) {
+    return raw;
+  }
+  return "home";
+}
+
+export default async function ElderPage({
+  searchParams,
+}: {
+  searchParams?: { view?: string };
+}) {
   const token = getAccessToken();
   if (!token) {
     redirect("/login");
@@ -23,29 +40,36 @@ export default async function ElderPage() {
     redirect("/login");
   }
 
-  const [memRes, consentRes, relRes, healthRes] = await Promise.all([
+  const [memRes, consentRes, relRes] = await Promise.all([
     listMemories(token, { page_size: 50 }),
     listConsents(token),
     listRelationships(token),
-    fetchAssistantHealth(),
   ]);
 
   const user = meRes.data;
   const profile = user.profiles[0];
+  const displayName = profile?.display_name ?? user.email;
   const role = (profile?.profile_type ?? user.roles[0] ?? "ELDER") as ProfileType;
+  const initialView = normalizeElderView(searchParams?.view);
 
   return (
     <div className="flex min-h-screen flex-col">
-      <AppHeader userEmail={user.email} userRole={role} />
-      <div className="container flex-1 py-8">
+      <AppHeader
+        userEmail={user.email}
+        displayName={displayName}
+        userRole={role}
+        userRoles={user.roles}
+        currentView={initialView}
+      />
+      <div className="container flex-1 py-6 sm:py-8">
         <ElderAssistantPanel
           userId={user.id}
-          displayName={profile?.display_name ?? user.email}
+          displayName={displayName}
           userRole={role}
+          initialView={initialView}
           initialMemories={memRes.ok ? memRes.data.items : []}
           initialConsents={consentRes.ok ? consentRes.data : []}
           initialRelationships={relRes.ok ? relRes.data : []}
-          assistantHealth={healthRes.ok ? healthRes.data : null}
         />
       </div>
     </div>
