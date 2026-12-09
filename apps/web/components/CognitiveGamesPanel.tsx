@@ -1,21 +1,26 @@
 "use client";
 
+import Link from "next/link";
 import {
+  ArrowLeft,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
-  Gamepad2,
   Loader2,
   Pause,
   Play,
   RotateCcw,
-  ShieldAlert,
   Sparkles,
-  TrendingUp,
-  XCircle,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { CategoryIllustration } from "@/components/elder/CategoryIllustration";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Notice } from "@/components/ui/Notice";
 import type {
   GameRead,
   GameSessionRead,
@@ -36,10 +41,10 @@ interface CognitiveGamesPanelProps {
 }
 
 const COLOR_STYLES: Record<string, string> = {
-  Blue: "border-blue-500 bg-blue-100 text-blue-900",
-  Amber: "border-amber-500 bg-amber-100 text-amber-900",
-  Green: "border-emerald-500 bg-emerald-100 text-emerald-900",
-  Coral: "border-rose-500 bg-rose-100 text-rose-900",
+  Blue: "border-info/60 bg-info/10 text-foreground",
+  Amber: "border-sand bg-beige text-earth",
+  Green: "border-primary/60 bg-secondary text-foreground",
+  Coral: "border-terracotta/70 bg-terracotta/15 text-earth",
 };
 
 const SHAPE_GLYPHS: Record<string, string> = {
@@ -47,6 +52,12 @@ const SHAPE_GLYPHS: Record<string, string> = {
   Square: "■",
   Triangle: "▲",
   Diamond: "◆",
+};
+
+const FRIENDLY_TIPS: Record<string, string> = {
+  memory: "Look at the items together, then tap them in order.",
+  attention: "Find the matching shapes calmly at your own pace.",
+  executive_function: "Tap the card that matches by color or shape.",
 };
 
 export function CognitiveGamesPanel({
@@ -70,7 +81,9 @@ export function CognitiveGamesPanel({
   const [completedSummary, setCompletedSummary] =
     useState<SessionCompleteResponse | null>(null);
 
-  // Interactive game state
+  const [showHistory, setShowHistory] = useState(false);
+
+  // Interactive game state (no stressful countdowns)
   const [previewVisible, setPreviewVisible] = useState(false);
   const [seqSelected, setSeqSelected] = useState<string[]>([]);
   const [attSelected, setAttSelected] = useState<number[]>([]);
@@ -79,11 +92,14 @@ export function CognitiveGamesPanel({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const isPatient = userRole === "ELDER" || userRole === "CHILD";
+  const backHref = isPatient ? "/elder" : "/caregiver";
+
   useEffect(() => {
     if (!trial || trial.stimulus.type !== "memory_sequence" || !previewVisible) {
       return;
     }
-    const ms = trial.stimulus.display_ms ?? 3000;
+    const ms = trial.stimulus.display_ms ?? 3500;
     const timer = setTimeout(() => {
       setPreviewVisible(false);
       trialStartRef.current = Date.now();
@@ -96,12 +112,8 @@ export function CognitiveGamesPanel({
       fetch("/api/player-model"),
       fetch("/api/sessions"),
     ]);
-    if (pmRes.ok) {
-      setPlayerModel(await pmRes.json());
-    }
-    if (histRes.ok) {
-      setHistory(await histRes.json());
-    }
+    if (pmRes.ok) setPlayerModel(await pmRes.json());
+    if (histRes.ok) setHistory(await histRes.json());
   }
 
   async function fetchNextTrial(activeSessionId: string) {
@@ -110,7 +122,7 @@ export function CognitiveGamesPanel({
     });
     const tJson = await tRes.json();
     if (!tRes.ok) {
-      setErrorMsg(tJson?.error?.message ?? "Could not load next trial.");
+      setErrorMsg(tJson?.error?.message ?? "Could not load the next round.");
       return;
     }
     const nextTrial = tJson as TrialCreateResponse;
@@ -144,7 +156,7 @@ export function CognitiveGamesPanel({
       });
       const created = await createRes.json();
       if (!createRes.ok) {
-        setErrorMsg(created?.error?.message ?? "Could not create session.");
+        setErrorMsg(created?.error?.message ?? "Could not start this game.");
         return;
       }
 
@@ -153,7 +165,7 @@ export function CognitiveGamesPanel({
       });
       const started = await startRes.json();
       if (!startRes.ok) {
-        setErrorMsg(started?.error?.message ?? "Could not start session.");
+        setErrorMsg(started?.error?.message ?? "Could not begin session.");
         return;
       }
       setSession(started as GameSessionRead);
@@ -174,7 +186,7 @@ export function CognitiveGamesPanel({
       });
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json?.error?.message ?? `Failed to ${action} session.`);
+        setErrorMsg(json?.error?.message ?? `Could not ${action} session.`);
         return;
       }
       setSession(json as GameSessionRead);
@@ -197,7 +209,7 @@ export function CognitiveGamesPanel({
       });
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json?.error?.message ?? "Failed to complete session.");
+        setErrorMsg(json?.error?.message ?? "Could not finish activity.");
         return;
       }
       setCompletedSummary(json as SessionCompleteResponse);
@@ -243,7 +255,7 @@ export function CognitiveGamesPanel({
       );
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json?.error?.message ?? "Failed to submit response.");
+        setErrorMsg(json?.error?.message ?? "Could not save your answer.");
         return;
       }
       const feedback = json as TrialSubmitResponse;
@@ -263,482 +275,472 @@ export function CognitiveGamesPanel({
   }
 
   return (
-    <div className="space-y-8">
-      {/* Header + Player Model Overview */}
-      <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-bold uppercase tracking-wider text-primary">
-              {userRole} Cognitive Activities
-            </p>
-            <h1 className="mt-1 text-3xl font-extrabold text-foreground">
-              Adaptive Cognitive Games for {displayName}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Server-authoritative cognitive activities across Memory, Attention,
-              and Executive Function. Difficulty adapts deterministically using{" "}
-              <span className="font-mono font-semibold">
-                {playerModel?.model_version ?? "rules-v1"}
-              </span>{" "}
-              (engagement tracking only, not clinical diagnosis).
-            </p>
-          </div>
-
-          {playerModel && (
-            <div className="grid grid-cols-3 gap-3">
-              {(["memory", "attention", "executive_function"] as const).map(
-                (dom) => (
-                  <div
-                    key={dom}
-                    className="rounded-xl border border-border bg-background px-4 py-3 text-center"
-                  >
-                    <div className="text-xs font-bold uppercase text-muted-foreground">
-                      {dom.replace("_", " ")}
-                    </div>
-                    <div className="mt-1 text-xl font-extrabold text-primary">
-                      Lvl {playerModel.levels[dom] ?? 1}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      Acc {Math.round((playerModel.domains[dom] ?? 0.5) * 100)}%
-                    </div>
-                  </div>
-                )
-              )}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {errorMsg && (
-        <div
-          role="alert"
-          className="flex items-center gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm font-medium text-destructive"
-        >
-          <ShieldAlert className="h-5 w-5 shrink-0" />
-          <span>{errorMsg}</span>
+    <div className="mx-auto max-w-4xl space-y-6">
+      {!session && (
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href={backHref}
+            className="inline-flex min-h-touch-base items-center gap-2 rounded-xl border border-border bg-card px-4 text-base font-semibold text-foreground transition hover:bg-muted"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            Back Home
+          </Link>
         </div>
       )}
 
-      {/* Completed Session Card */}
-      {completedSummary && (
-        <section className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-6 text-emerald-950">
+      {/* Calm Invitation Header */}
+      {!session && (
+        <section className="rounded-2xl border border-border bg-card p-6 sm:p-7">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Award className="h-8 w-8 text-emerald-700" />
-              <div>
-                <h2 className="text-2xl font-extrabold">Session Complete!</h2>
-                <p className="text-sm">
-                  Score: <strong>{completedSummary.score}%</strong> ·{" "}
-                  {completedSummary.correct_trials}/
-                  {completedSummary.total_trials} trials correct · Difficulty:{" "}
-                  <strong>
-                    Level {completedSummary.difficulty_start} → Level{" "}
-                    {completedSummary.difficulty_end}
-                  </strong>
-                </p>
-              </div>
+            <div>
+              <h1 className="text-3xl font-semibold tracking-tight text-foreground">
+                Play a Game
+              </h1>
+              <p className="mt-2 text-lg text-muted-foreground">
+                Hello, {displayName.split(/\s+/)[0]}! Choose any gentle game
+                below and go at your own pace.
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setCompletedSummary(null)}
-              className="min-h-touch-elder rounded-xl bg-emerald-700 px-5 text-sm font-bold text-white"
-            >
-              Choose Another Activity
-            </button>
+            {!isPatient && playerModel && (
+              <Badge tone="sage">
+                Practice Comfort Tracked
+              </Badge>
+            )}
           </div>
         </section>
       )}
 
-      {/* Active Game Arena OR Game Picker */}
+      {errorMsg && <Notice tone="error">{errorMsg}</Notice>}
+
+      {/* Calm Session Completion Banner */}
+      {completedSummary && (
+        <Card className="border-olive bg-secondary">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <Award className="h-9 w-9 shrink-0 text-primary" aria-hidden="true" />
+              <div>
+                <h2 className="text-2xl font-semibold text-foreground">
+                  Well done!
+                </h2>
+                <p className="mt-1 text-base text-muted-foreground">
+                  You completed {completedSummary.total_trials} calm rounds.
+                  Take a rest or choose another game whenever you like.
+                </p>
+              </div>
+            </div>
+            <Button size="lg" onClick={() => setCompletedSummary(null)}>
+              Choose Another Game
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Active Game Arena OR Game Cards */}
       {session && trial ? (
-        <section className="rounded-2xl border-2 border-primary/30 bg-card p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+        <Card>
+          <CardHeader className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
-                {session.domain} · Level {session.difficulty}/8
-              </span>
-              <h2 className="mt-2 text-2xl font-extrabold text-foreground">
-                {session.game_name} — Trial #{trial.trial_number}
+              <p className="text-sm font-medium text-muted-foreground">
+                Step {trial.trial_number} &middot; Go at your own pace
+              </p>
+              <h2 className="mt-1 text-2xl font-semibold text-foreground">
+                {session.game_name}
               </h2>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handlePauseResume}
+              <Button
+                variant="outline"
+                onClick={() => void handlePauseResume()}
                 disabled={busy}
-                className="inline-flex min-h-touch-elder items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm font-semibold"
               >
                 {session.status === "PAUSED" ? (
                   <>
-                    <Play className="h-4 w-4" /> Resume
+                    <Play className="h-4 w-4" aria-hidden="true" /> Resume
                   </>
                 ) : (
                   <>
-                    <Pause className="h-4 w-4" /> Pause
+                    <Pause className="h-4 w-4" aria-hidden="true" /> Pause
                   </>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCompleteSession()}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void handleCompleteSession()}
                 disabled={busy}
-                className="inline-flex min-h-touch-elder items-center rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white"
               >
-                Finish Early
-              </button>
-              <button
-                type="button"
-                onClick={handleAbandonSession}
+                Finish
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => void handleAbandonSession()}
                 disabled={busy}
-                className="inline-flex min-h-touch-elder items-center rounded-xl border border-border px-4 text-sm font-semibold text-muted-foreground hover:text-destructive"
               >
                 Exit
-              </button>
+              </Button>
             </div>
-          </div>
+          </CardHeader>
 
-          {lastFeedback && (
-            <div
-              className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-sm font-semibold ${
-                lastFeedback.correct
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                  : "border-amber-300 bg-amber-50 text-amber-900"
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {lastFeedback.correct ? (
-                  <CheckCircle2 className="h-5 w-5 text-emerald-700" />
-                ) : (
-                  <XCircle className="h-5 w-5 text-amber-700" />
-                )}
+          <CardContent className="space-y-6">
+            {lastFeedback && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`flex items-center gap-2.5 rounded-xl border p-4 text-base font-medium ${
+                  lastFeedback.correct
+                    ? "border-success/35 bg-secondary text-foreground"
+                    : "border-border bg-muted/60 text-foreground"
+                }`}
+              >
+                <CheckCircle2
+                  className="h-5 w-5 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
                 <span>
-                  Previous trial:{" "}
                   {lastFeedback.correct
-                    ? "Correct!"
-                    : `Recorded ${lastFeedback.errors} mismatch(es)`}{" "}
-                  ({lastFeedback.response_time_ms} ms)
+                    ? "Nice work!"
+                    : "Good try — let's take the next one calmly."}
                 </span>
               </div>
-              {lastFeedback.adaptation && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1 text-xs font-bold text-primary shadow-sm">
-                  <TrendingUp className="h-3.5 w-3.5" />
-                  Adaptive: {lastFeedback.adaptation.decision} (Lvl{" "}
-                  {lastFeedback.adaptation.previous_difficulty} →{" "}
-                  {lastFeedback.adaptation.new_difficulty} ·{" "}
-                  {lastFeedback.adaptation.reason})
-                </span>
-              )}
-            </div>
-          )}
+            )}
 
-          {session.status === "PAUSED" ? (
-            <div className="py-16 text-center">
-              <Pause className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
-              <p className="text-lg font-bold text-foreground">
-                Activity Paused
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Take your time. Click Resume whenever you are ready.
-              </p>
-            </div>
-          ) : (
-            <div className="mt-6">
-              {/* 1. MEMORY SEQUENCE */}
-              {trial.stimulus.type === "memory_sequence" && (
-                <div className="space-y-6">
-                  {previewVisible ? (
-                    <div className="rounded-2xl border border-elder/30 bg-elder-surface p-6 text-center">
-                      <p className="text-base font-bold text-elder">
-                        Remember this sequence in order:
-                      </p>
-                      <div className="mt-4 flex flex-wrap justify-center gap-3">
-                        {(trial.stimulus.items ?? []).map((item, idx) => (
-                          <span
-                            key={`${item}-${idx}`}
-                            className="inline-flex min-h-touch-elder items-center rounded-xl border-2 border-elder bg-card px-5 text-xl font-extrabold text-elder-contrast shadow-sm"
-                          >
-                            {idx + 1}. {item}
-                          </span>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPreviewVisible(false);
-                          trialStartRef.current = Date.now();
-                        }}
-                        className="mt-6 inline-flex min-h-touch-elder items-center gap-2 rounded-xl bg-elder px-6 text-base font-bold text-white"
-                      >
-                        <Eye className="h-5 w-5" /> I&apos;m Ready to Recall
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-5">
-                      <div className="rounded-xl border border-border bg-background p-4">
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-bold text-foreground">
-                            Your Sequence ({seqSelected.length}/
-                            {(trial.stimulus.items ?? []).length}):
-                          </span>
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setPreviewVisible(true)}
-                              className="rounded-lg border border-border px-3 py-1 text-xs font-semibold"
-                            >
-                              Show Hint Again
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSeqSelected([])}
-                              className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1 text-xs font-semibold"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" /> Clear
-                            </button>
-                          </div>
-                        </div>
-                        <div className="mt-3 flex min-h-[48px] flex-wrap gap-2">
-                          {seqSelected.map((tok, i) => (
+            {session.status === "PAUSED" ? (
+              <div className="py-14 text-center">
+                <Pause
+                  className="mx-auto mb-3 h-10 w-10 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <p className="text-xl font-semibold text-foreground">
+                  Game Paused
+                </p>
+                <p className="mt-2 text-base text-muted-foreground">
+                  Take your time. Tap Resume whenever you feel ready.
+                </p>
+              </div>
+            ) : (
+              <div>
+                {/* 1. MEMORY SEQUENCE */}
+                {trial.stimulus.type === "memory_sequence" && (
+                  <div className="space-y-6">
+                    {previewVisible ? (
+                      <div className="rounded-2xl border border-border bg-secondary p-6 text-center">
+                        <p className="text-xl font-semibold text-foreground">
+                          Remember these items in order:
+                        </p>
+                        <div className="mt-6 flex flex-wrap justify-center gap-3">
+                          {(trial.stimulus.items ?? []).map((item, idx) => (
                             <span
-                              key={`${tok}-${i}`}
-                              className="inline-flex items-center rounded-xl bg-primary px-4 py-2 text-base font-bold text-primary-foreground"
+                              key={`${item}-${idx}`}
+                              className="inline-flex min-h-[56px] items-center rounded-xl border border-primary/40 bg-card px-5 text-xl font-semibold text-foreground"
                             >
-                              {i + 1}. {tok}
+                              {idx + 1}. {item}
                             </span>
                           ))}
                         </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                        {(trial.stimulus.choices ?? []).map((choice) => {
-                          const used = seqSelected.includes(choice);
-                          return (
-                            <button
-                              key={choice}
-                              type="button"
-                              disabled={used || busy}
-                              onClick={() =>
-                                setSeqSelected((prev) => [...prev, choice])
-                              }
-                              className="min-h-touch-elder rounded-xl border-2 border-border bg-card px-4 py-3 text-lg font-bold text-foreground transition hover:border-primary disabled:opacity-40"
-                            >
-                              {choice}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={
-                          busy ||
-                          seqSelected.length !==
-                            (trial.stimulus.items ?? []).length
-                        }
-                        onClick={() =>
-                          submitResponse({ sequence: seqSelected })
-                        }
-                        className="inline-flex min-h-touch-elder w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-base font-bold text-primary-foreground disabled:opacity-50"
-                      >
-                        {busy && <Loader2 className="h-5 w-5 animate-spin" />}
-                        Submit Sequence
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 2. ATTENTION TARGET */}
-              {trial.stimulus.type === "attention_target" && (
-                <div className="space-y-5">
-                  <div className="rounded-xl border border-child/30 bg-secondary/40 p-4 text-center">
-                    <p className="text-base font-bold text-foreground">
-                      Tap every{" "}
-                      <span className="mx-1 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-2xl text-primary-foreground">
-                        {trial.stimulus.target}
-                      </span>{" "}
-                      ({trial.stimulus.target_count} targets)
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-                    {(trial.stimulus.grid ?? []).map((sym, idx) => {
-                      const picked = attSelected.includes(idx);
-                      return (
-                        <button
-                          key={`${sym}-${idx}`}
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            setAttSelected((prev) =>
-                              prev.includes(idx)
-                                ? prev.filter((x) => x !== idx)
-                                : [...prev, idx]
-                            )
-                          }
-                          className={`min-h-[64px] rounded-2xl border-2 text-3xl font-bold transition ${
-                            picked
-                              ? "border-primary bg-primary/15 text-primary shadow-sm"
-                              : "border-border bg-card text-foreground hover:border-primary/50"
-                          }`}
+                        <Button
+                          size="lg"
+                          className="mt-6"
+                          onClick={() => {
+                            setPreviewVisible(false);
+                            trialStartRef.current = Date.now();
+                          }}
                         >
-                          {sym}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={busy || attSelected.length === 0}
-                    onClick={() =>
-                      submitResponse({ selected_indices: attSelected })
-                    }
-                    className="inline-flex min-h-touch-elder w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-base font-bold text-primary-foreground disabled:opacity-50"
-                  >
-                    {busy && <Loader2 className="h-5 w-5 animate-spin" />}
-                    Submit Selection ({attSelected.length} selected)
-                  </button>
-                </div>
-              )}
-
-              {/* 3. RULE SWITCHING */}
-              {trial.stimulus.type === "rule_switching" &&
-                trial.stimulus.prompt_card && (
-                  <div className="space-y-6">
-                    <div className="rounded-2xl border border-border bg-secondary/40 p-5 text-center">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1 text-sm font-extrabold uppercase tracking-wider text-primary-foreground">
-                        <Sparkles className="h-4 w-4" />
-                        Active Rule: Match by {trial.stimulus.active_rule}
-                      </span>
-                      <div className="mt-4 flex justify-center">
-                        <div
-                          className={`inline-flex min-h-[80px] min-w-[180px] flex-col items-center justify-center rounded-2xl border-2 px-6 py-4 text-xl font-extrabold ${
-                            COLOR_STYLES[trial.stimulus.prompt_card.color] ??
-                            "border-border bg-card"
-                          }`}
-                        >
-                          <span className="text-3xl">
-                            {SHAPE_GLYPHS[trial.stimulus.prompt_card.shape] ??
-                              "●"}
-                          </span>
-                          <span className="mt-1 text-sm">
-                            {trial.stimulus.prompt_card.color}{" "}
-                            {trial.stimulus.prompt_card.shape}
-                          </span>
+                          <Eye className="h-5 w-5" aria-hidden="true" />
+                          I&apos;m Ready
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-5">
+                        <div className="rounded-xl border border-border bg-background p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-base font-semibold text-foreground">
+                              Your Choices ({seqSelected.length} of{" "}
+                              {(trial.stimulus.items ?? []).length}):
+                            </span>
+                            <div className="flex gap-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setPreviewVisible(true)}
+                              >
+                                Show Again
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setSeqSelected([])}
+                              >
+                                <RotateCcw
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                Start Over
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="mt-3 flex min-h-[52px] flex-wrap gap-2">
+                            {seqSelected.length === 0 ? (
+                              <span className="text-base text-muted-foreground">
+                                Tap the items below in order.
+                              </span>
+                            ) : (
+                              seqSelected.map((tok, i) => (
+                                <button
+                                  key={`${tok}-${i}`}
+                                  type="button"
+                                  aria-label={`Remove ${tok} from position ${i + 1}`}
+                                  onClick={() =>
+                                    setSeqSelected((prev) =>
+                                      prev.filter((_, idx) => idx !== i)
+                                    )
+                                  }
+                                  className="inline-flex min-h-[48px] items-center rounded-xl bg-primary px-4 text-base font-semibold text-primary-foreground hover:opacity-90"
+                                >
+                                  {i + 1}. {tok} &times;
+                                </button>
+                              ))
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </div>
 
-                    <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-                      {(trial.stimulus.options ?? []).map((opt, idx) => (
-                        <button
-                          key={`${opt.color}-${opt.shape}-${idx}`}
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            submitResponse({ selected_index: idx })
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                          {(trial.stimulus.choices ?? []).map((choice) => {
+                            const used = seqSelected.includes(choice);
+                            return (
+                              <button
+                                key={choice}
+                                type="button"
+                                disabled={used || busy}
+                                onClick={() =>
+                                  setSeqSelected((prev) => [...prev, choice])
+                                }
+                                className="min-h-[56px] rounded-xl border border-border bg-card px-4 py-3 text-lg font-semibold text-foreground transition hover:border-primary disabled:opacity-40"
+                              >
+                                {choice}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <Button
+                          size="lg"
+                          fullWidth
+                          disabled={
+                            busy ||
+                            seqSelected.length !==
+                              (trial.stimulus.items ?? []).length
                           }
-                          className={`flex min-h-[92px] flex-col items-center justify-center rounded-2xl border-2 p-4 text-lg font-bold transition hover:scale-[1.02] ${
-                            COLOR_STYLES[opt.color] ?? "border-border bg-card"
-                          }`}
+                          onClick={() =>
+                            void submitResponse({ sequence: seqSelected })
+                          }
                         >
-                          <span className="text-3xl">
-                            {SHAPE_GLYPHS[opt.shape] ?? "●"}
-                          </span>
-                          <span className="mt-1 text-sm">
-                            {opt.color} {opt.shape}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                          {busy && (
+                            <Loader2
+                              className="h-5 w-5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          )}
+                          Done
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
-            </div>
-          )}
-        </section>
+
+                {/* 2. ATTENTION TARGET */}
+                {trial.stimulus.type === "attention_target" && (
+                  <div className="space-y-5">
+                    <div className="rounded-xl border border-border bg-secondary p-5 text-center">
+                      <p className="text-lg font-semibold text-foreground">
+                        Tap every{" "}
+                        <span className="mx-1.5 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-2xl text-primary-foreground">
+                          {trial.stimulus.target}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+                      {(trial.stimulus.grid ?? []).map((sym, idx) => {
+                        const picked = attSelected.includes(idx);
+                        return (
+                          <button
+                            key={`${sym}-${idx}`}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={picked}
+                            aria-label={`Symbol ${sym}, tile ${idx + 1}${
+                              picked ? ", selected" : ""
+                            }`}
+                            onClick={() =>
+                              setAttSelected((prev) =>
+                                prev.includes(idx)
+                                  ? prev.filter((x) => x !== idx)
+                                  : [...prev, idx]
+                              )
+                            }
+                            className={`min-h-[68px] rounded-xl border-2 text-3xl font-bold transition ${
+                              picked
+                                ? "border-primary bg-secondary text-foreground"
+                                : "border-border bg-card text-foreground hover:border-primary/50"
+                            }`}
+                          >
+                            {sym}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <Button
+                      size="lg"
+                      fullWidth
+                      disabled={busy || attSelected.length === 0}
+                      onClick={() =>
+                        void submitResponse({ selected_indices: attSelected })
+                      }
+                    >
+                      {busy && (
+                        <Loader2
+                          className="h-5 w-5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      )}
+                      Done ({attSelected.length} selected)
+                    </Button>
+                  </div>
+                )}
+
+                {/* 3. RULE SWITCHING */}
+                {trial.stimulus.type === "rule_switching" &&
+                  trial.stimulus.prompt_card && (
+                    <div className="space-y-6">
+                      <div className="rounded-xl border border-border bg-secondary p-5 text-center">
+                        <Badge tone="sage">
+                          <Sparkles className="h-4 w-4" aria-hidden="true" />
+                          Match by {trial.stimulus.active_rule}
+                        </Badge>
+                        <div className="mt-4 flex justify-center">
+                          <div
+                            className={`inline-flex min-h-[88px] min-w-[180px] flex-col items-center justify-center rounded-xl border-2 px-6 py-4 text-xl font-semibold ${
+                              COLOR_STYLES[trial.stimulus.prompt_card.color] ??
+                              "border-border bg-card"
+                            }`}
+                          >
+                            <span className="text-3xl">
+                              {SHAPE_GLYPHS[trial.stimulus.prompt_card.shape] ??
+                                "●"}
+                            </span>
+                            <span className="mt-1 text-base">
+                              {trial.stimulus.prompt_card.color}{" "}
+                              {trial.stimulus.prompt_card.shape}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3.5 sm:grid-cols-2 md:grid-cols-4">
+                        {(trial.stimulus.options ?? []).map((opt, idx) => (
+                          <button
+                            key={`${opt.color}-${opt.shape}-${idx}`}
+                            type="button"
+                            disabled={busy}
+                            aria-label={`Option ${idx + 1}: ${opt.color} ${opt.shape}`}
+                            onClick={() =>
+                              void submitResponse({ selected_index: idx })
+                            }
+                            className={`flex min-h-[100px] flex-col items-center justify-center rounded-xl border-2 p-4 text-lg font-semibold transition hover:border-primary ${
+                              COLOR_STYLES[opt.color] ?? "border-border bg-card"
+                            }`}
+                          >
+                            <span className="text-3xl">
+                              {SHAPE_GLYPHS[opt.shape] ?? "●"}
+                            </span>
+                            <span className="mt-1 text-base">
+                              {opt.color} {opt.shape}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       ) : (
-        <section className="grid gap-6 md:grid-cols-3">
+        /* Large, Recognizable Illustrated Game Cards */
+        <section
+          aria-label="Choose a game"
+          className="grid gap-6 md:grid-cols-3"
+        >
           {games.map((g) => (
-            <div
+            <article
               key={g.id}
-              className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-sm"
+              className="flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card p-6"
             >
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="rounded-md bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">
-                    {g.domain}
-                  </span>
-                  <span className="text-xs font-mono text-muted-foreground">
-                    v{g.version}
-                  </span>
-                </div>
-                <h2 className="mt-4 flex items-center gap-2 text-xl font-extrabold text-foreground">
-                  <Gamepad2 className="h-5 w-5 text-primary" />
+                <CategoryIllustration category="GAME" className="h-28 w-full" />
+                <h2 className="mt-5 text-2xl font-semibold text-foreground">
                   {g.name}
                 </h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {g.description}
+                <p className="mt-2 text-base leading-relaxed text-muted-foreground">
+                  {FRIENDLY_TIPS[g.domain.toLowerCase()] ?? g.description}
                 </p>
               </div>
-              <button
-                type="button"
+
+              <Button
+                size="lg"
+                fullWidth
+                className="mt-6"
                 disabled={busy}
-                onClick={() => handleStartGame(g)}
-                className="mt-6 inline-flex min-h-touch-elder w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-base font-bold text-primary-foreground transition hover:opacity-95 disabled:opacity-50"
+                onClick={() => void handleStartGame(g)}
               >
-                <Play className="h-4 w-4" />
-                Start Activity
-              </button>
-            </div>
+                <Play className="h-5 w-5" aria-hidden="true" />
+                Start
+              </Button>
+            </article>
           ))}
         </section>
       )}
 
-      {/* Session History */}
-      <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-        <h2 className="text-lg font-bold text-foreground">
-          Recent Activity Sessions ({history.length})
-        </h2>
-        {history.length === 0 ? (
-          <p className="mt-3 text-sm text-muted-foreground">
-            No completed game sessions yet. Start any cognitive activity above!
-          </p>
-        ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-border text-xs uppercase text-muted-foreground">
-                  <th className="py-2 pr-4">Activity</th>
-                  <th className="py-2 pr-4">Domain</th>
-                  <th className="py-2 pr-4">Status</th>
-                  <th className="py-2 pr-4">Difficulty</th>
-                  <th className="py-2 pr-4">Score</th>
-                  <th className="py-2">Trials</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((h) => (
-                  <tr key={h.id} className="border-b border-border/60">
-                    <td className="py-2.5 pr-4 font-semibold">{h.game_name}</td>
-                    <td className="py-2.5 pr-4 text-xs">{h.domain}</td>
-                    <td className="py-2.5 pr-4 text-xs font-bold">{h.status}</td>
-                    <td className="py-2.5 pr-4">
-                      Lvl {h.initial_difficulty}
-                      {h.final_difficulty ? ` → ${h.final_difficulty}` : ""}
-                    </td>
-                    <td className="py-2.5 pr-4 font-semibold">
-                      {h.score !== null ? `${h.score}%` : "—"}
-                    </td>
-                    <td className="py-2.5">{h.total_trials}</td>
-                  </tr>
+      {/* Collapsible Past Activities (Hidden by default to reduce dashboard clutter) */}
+      {!session && history.length > 0 && (
+        <div className="focus-optional text-center">
+          <button
+            type="button"
+            aria-expanded={showHistory}
+            onClick={() => setShowHistory((prev) => !prev)}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-border bg-card px-5 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <span>Past Activities ({history.length})</span>
+            {showHistory ? (
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+
+          {showHistory && (
+            <Card className="mt-4 text-left">
+              <CardHeader>
+                <CardTitle className="text-base">Completed Games</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {history.slice(0, 6).map((h) => (
+                  <div
+                    key={h.id}
+                    className="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-2.5 text-sm"
+                  >
+                    <span className="font-semibold text-foreground">
+                      {h.game_name}
+                    </span>
+                    <span className="text-muted-foreground">{h.status}</span>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
     </div>
   );
 }

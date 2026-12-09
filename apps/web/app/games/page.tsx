@@ -30,14 +30,20 @@ export default async function GamesPage() {
 
   const user = meRes.data;
   const profile = user.profiles[0];
+  const displayName = profile?.display_name ?? user.email;
   const role = (profile?.profile_type ?? user.roles[0] ?? "ELDER") as ProfileType;
 
   return (
     <div className="flex min-h-screen flex-col">
-      <AppHeader userEmail={user.email} userRole={role} />
-      <div className="container flex-1 py-8">
+      <AppHeader
+        userEmail={user.email}
+        displayName={displayName}
+        userRole={role}
+        userRoles={user.roles}
+      />
+      <div className="container flex-1 py-6 sm:py-8">
         <CognitiveGamesPanel
-          displayName={profile?.display_name ?? user.email}
+          displayName={displayName}
           userRole={role}
           initialGames={gamesRes.ok ? gamesRes.data : []}
           initialPlayerModel={pmRes.ok ? pmRes.data : null}

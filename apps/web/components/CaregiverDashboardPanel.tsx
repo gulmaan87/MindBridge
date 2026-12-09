@@ -1,53 +1,71 @@
 "use client";
 
-import {
-  Archive,
-  CheckCircle2,
-  Copy,
-  Loader2,
-  PlusCircle,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  XCircle,
-} from "lucide-react";
-import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { ArrowRight, CheckCircle2, Copy, Heart, ShieldAlert } from "lucide-react";
+import { useState } from "react";
 
-import { MemoryBadge } from "@/components/MemoryBadge";
+import type { CaregiverView } from "@/app/caregiver/page";
+import { CaregiverMemoryQueue } from "@/components/caregiver/CaregiverMemoryQueue";
+import { CaregiverProgressView } from "@/components/caregiver/CaregiverProgressView";
+import { CaregiverSafetyConsentView } from "@/components/caregiver/CaregiverSafetyConsentView";
+import { PatientPairingCard } from "@/components/caregiver/PatientPairingCard";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/Card";
+import { Notice } from "@/components/ui/Notice";
 import type {
+  ConsentRead,
+  ConsentType,
   DashboardOverviewResponse,
   MemoryRead,
-  MemoryRetrieveItem,
   PlayerModelResponse,
   RelationshipRead,
   SafetyEventRead,
   SessionHistoryItem,
+  UserAdaptationSummaryResponse,
 } from "@/types/api";
 
 interface CaregiverDashboardPanelProps {
   caregiverId: string;
+  caregiverEmail: string;
   displayName: string;
+  initialView: CaregiverView;
   initialRelationships: RelationshipRead[];
+  initialConsents: ConsentRead[];
   initialOwnMemories: MemoryRead[];
   initialPlayerModel: PlayerModelResponse | null;
   initialSessions: SessionHistoryItem[];
   initialOverview: DashboardOverviewResponse | null;
   initialSafetyEvents: SafetyEventRead[];
   initialSafetyForbidden: boolean;
+  initialAdaptation: UserAdaptationSummaryResponse | null;
 }
 
 export function CaregiverDashboardPanel({
   caregiverId,
+  caregiverEmail,
   displayName,
+  initialView,
   initialRelationships,
+  initialConsents,
   initialOwnMemories,
   initialPlayerModel,
   initialSessions,
   initialOverview,
   initialSafetyEvents,
   initialSafetyForbidden,
+  initialAdaptation,
 }: CaregiverDashboardPanelProps) {
-  const activeDependentLinks = initialRelationships.filter(
+  const [relationships, setRelationships] =
+    useState<RelationshipRead[]>(initialRelationships);
+  const [consents, setConsents] = useState<ConsentRead[]>(initialConsents);
+  const activeDependentLinks = relationships.filter(
     (r) => r.related_user_id === caregiverId && r.status === "ACTIVE"
   );
 
@@ -67,18 +85,9 @@ export function CaregiverDashboardPanel({
   const [safetyForbidden, setSafetyForbidden] = useState(
     initialSafetyForbidden
   );
+  const [adaptation, setAdaptation] =
+    useState<UserAdaptationSummaryResponse | null>(initialAdaptation);
   const [loadingMemories, setLoadingMemories] = useState(false);
-
-  // Add Memory for Subject
-  const [memTitle, setMemTitle] = useState("");
-  const [memType, setMemType] = useState("BIOGRAPHY");
-  const [memContent, setMemContent] = useState("");
-  const [creating, setCreating] = useState(false);
-
-  // pgvector Retrieval Inspector
-  const [ragQuery, setRagQuery] = useState("");
-  const [ragHits, setRagHits] = useState<MemoryRetrieveItem[]>([]);
-  const [ragBusy, setRagBusy] = useState(false);
 
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -90,12 +99,14 @@ export function CaregiverDashboardPanel({
     setErrorMsg(null);
     try {
       const qs = encodeURIComponent(subjectId);
-      const [mRes, pmRes, sRes, ovRes, safeRes] = await Promise.all([
+      const [mRes, pmRes, sRes, ovRes, safeRes, adRes, cRes] = await Promise.all([
         fetch(`/api/memories?owner_user_id=${qs}`),
         fetch(`/api/player-model?subject_user_id=${qs}`),
         fetch(`/api/sessions?subject_user_id=${qs}`),
         fetch(`/api/dashboard/overview?subject_user_id=${qs}`),
-        fetch(`/api/dashboard/safety-events?subject_user_id=${qs}&limit=20`),
+        fetch(`/api/dashboard/safety-events?subject_user_id=${qs}&limit=25`),
+        fetch(`/api/dashboard/adaptation?subject_user_id=${qs}`),
+        fetch("/api/consents"),
       ]);
       const json = await mRes.json();
       if (!mRes.ok) {
@@ -107,6 +118,8 @@ export function CaregiverDashboardPanel({
       setPlayerModel(pmRes.ok ? await pmRes.json() : null);
       setSessions(sRes.ok ? await sRes.json() : []);
       setOverview(ovRes.ok ? await ovRes.json() : null);
+      setAdaptation(adRes.ok ? await adRes.json() : null);
+      if (cRes.ok) setConsents(await cRes.json());
       if (safeRes.ok) {
         const safeJson = await safeRes.json();
         setSafetyEvents(safeJson.items ?? []);
@@ -120,37 +133,54 @@ export function CaregiverDashboardPanel({
     }
   }
 
-  async function handleCreateForSubject(e: FormEvent) {
-    e.preventDefault();
-    setCreating(true);
+  async function handleRefresh(preferredSubjectId?: string) {
+    setLoadingMemories(true);
+    let targetSubject = preferredSubjectId ?? selectedSubjectId;
+    try {
+      const rRes = await fetch("/api/relationships");
+      if (rRes.ok) {
+        const nextRels = (await rRes.json()) as RelationshipRead[];
+        setRelationships(nextRels);
+        if (!preferredSubjectId) {
+          const firstActive = nextRels.find(
+            (r) => r.related_user_id === caregiverId && r.status === "ACTIVE"
+          );
+          if (selectedSubjectId === caregiverId && firstActive) {
+            targetSubject = firstActive.subject_user_id;
+          }
+        }
+      }
+    } finally {
+      await loadMemoriesFor(targetSubject);
+    }
+  }
+
+  async function handleCreateForSubject(payload: {
+    title?: string;
+    memory_type: string;
+    content: string;
+  }): Promise<boolean> {
     setErrorMsg(null);
     setOkMsg(null);
-    try {
-      const res = await fetch("/api/memories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          owner_user_id: selectedSubjectId,
-          title: memTitle.trim() || undefined,
-          memory_type: memType,
-          content: memContent.trim(),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setErrorMsg(
-          json?.error?.message ??
-            "Could not add memory (check CREATE_MEMORY permission and MEMORY_STORAGE consent)."
-        );
-        return;
-      }
-      setMemTitle("");
-      setMemContent("");
-      setOkMsg("Memory created (UNVERIFIED). Click Verify below to confirm it for RAG.");
-      await loadMemoriesFor(selectedSubjectId);
-    } finally {
-      setCreating(false);
+    const res = await fetch("/api/memories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        owner_user_id: selectedSubjectId,
+        ...payload,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setErrorMsg(
+        json?.error?.message ??
+          "Could not add memory (check CREATE_MEMORY permission and MEMORY_STORAGE consent)."
+      );
+      return false;
     }
+    setOkMsg("Memory created (UNVERIFIED). Confirm it in the queue when ready.");
+    await loadMemoriesFor(selectedSubjectId);
+    return true;
   }
 
   async function handleTransition(
@@ -180,30 +210,30 @@ export function CaregiverDashboardPanel({
     await loadMemoriesFor(selectedSubjectId);
   }
 
-  async function handleRagInspect(e: FormEvent) {
-    e.preventDefault();
-    if (!ragQuery.trim()) return;
-    setRagBusy(true);
+  async function handleToggleConsent(type: ConsentType) {
     setErrorMsg(null);
-    try {
-      const res = await fetch("/api/memories/retrieve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject_user_id: selectedSubjectId,
-          query: ragQuery.trim(),
-          max_results: 5,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setErrorMsg(json?.error?.message ?? "pgvector retrieval failed.");
-        return;
-      }
-      setRagHits(json.results ?? []);
-    } finally {
-      setRagBusy(false);
+    setOkMsg(null);
+    const activeConsent = consents.find(
+      (c) => c.consent_type === type && c.granted && !c.revoked_at
+    );
+    const res = activeConsent
+      ? await fetch(`/api/consents/${activeConsent.id}/revoke`, {
+          method: "POST",
+        })
+      : await fetch("/api/consents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ consent_type: type }),
+        });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      setErrorMsg(json?.error?.message ?? "Failed to update consent.");
+      return;
     }
+    setOkMsg(
+      activeConsent ? `Revoked ${type} consent.` : `Granted ${type} consent.`
+    );
+    await loadMemoriesFor(selectedSubjectId);
   }
 
   function copyId() {
@@ -212,395 +242,377 @@ export function CaregiverDashboardPanel({
     setTimeout(() => setCopied(false), 2000);
   }
 
+  const activeRel = activeDependentLinks.find(
+    (r) => r.subject_user_id === selectedSubjectId
+  );
+
   return (
-    <div className="space-y-8">
-      {/* Header Banner */}
-      <section className="rounded-2xl border-2 border-caregiver/30 bg-caregiver-subtle p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-bold uppercase tracking-wider text-caregiver">
-              Caregiver Verification & RAG Control
-            </p>
-            <h1 className="mt-1 text-3xl font-extrabold text-foreground">
-              {displayName}&apos;s Dashboard
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Review dependent memories, verify confirmed biography for grounded SLM
-              retrieval, contest uncertain entries, and inspect pgvector similarity rankings.
-            </p>
-          </div>
-          <div className="rounded-xl border border-border bg-card px-4 py-3 text-xs">
-            <div className="font-semibold text-foreground">Your Caregiver User ID</div>
-            <div className="mt-1 flex items-center gap-2">
-              <span className="font-mono text-muted-foreground">{caregiverId}</span>
-              <button
-                type="button"
-                onClick={copyId}
-                className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-1 font-semibold text-foreground"
-              >
-                <Copy className="h-3 w-3" />
-                {copied ? "Copied" : "Copy"}
-              </button>
+    <div className="space-y-6">
+      {/* Workspace Header & Active Profile Selector */}
+      <Card>
+        <CardContent className="space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                Caregiver Workspace
+              </p>
+              <h1 className="mt-1 text-3xl font-semibold tracking-tight text-foreground">
+                {displayName}&apos;s Dashboard
+              </h1>
+              <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+                Confirm submitted memories, review cognitive participation, and
+                oversee communication preferences.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-border bg-background px-4 py-3 text-xs">
+              <div className="font-semibold text-foreground">
+                Your Caregiver User ID
+              </div>
+              <div className="mt-1.5 flex items-center gap-2">
+                <span className="max-w-[180px] truncate font-mono text-muted-foreground">
+                  {caregiverId}
+                </span>
+                <button
+                  type="button"
+                  onClick={copyId}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-border bg-card px-2.5 font-semibold text-foreground hover:bg-muted"
+                >
+                  <Copy className="h-3 w-3" aria-hidden="true" />
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Subject Selector */}
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <label htmlFor="subjectSelect" className="text-sm font-bold text-foreground">
-            Viewing Memories For:
-          </label>
-          <select
-            id="subjectSelect"
-            value={selectedSubjectId}
-            onChange={(e) => loadMemoriesFor(e.target.value)}
-            className="min-h-touch-elder rounded-xl border border-input bg-card px-4 text-sm font-semibold text-foreground"
-          >
-            {activeDependentLinks.map((rel) => (
-              <option key={rel.id} value={rel.subject_user_id}>
-                Dependent ({rel.subject_user_id.slice(0, 8)}…) — {rel.relationship_type}
+          <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+            <label
+              htmlFor="subjectSelect"
+              className="text-sm font-semibold text-foreground"
+            >
+              Viewing Profile:
+            </label>
+            <select
+              id="subjectSelect"
+              value={selectedSubjectId}
+              onChange={(e) => void loadMemoriesFor(e.target.value)}
+              className="min-h-touch-base rounded-lg border border-input bg-background px-3.5 text-sm font-medium text-foreground"
+            >
+              {activeDependentLinks.map((rel) => (
+                <option key={rel.id} value={rel.subject_user_id}>
+                  Dependent ({rel.subject_user_id.slice(0, 8)}…) —{" "}
+                  {rel.relationship_type}
+                </option>
+              ))}
+              <option value={caregiverId}>
+                My Own Profile ({caregiverId.slice(0, 8)}…)
               </option>
-            ))}
-            <option value={caregiverId}>My Own Profile ({caregiverId.slice(0, 8)}…)</option>
-          </select>
-          <button
-            type="button"
-            onClick={() => loadMemoriesFor(selectedSubjectId)}
-            className="min-h-touch-elder rounded-xl border border-border bg-card px-4 text-sm font-semibold hover:bg-secondary"
-          >
-            Refresh
-          </button>
-        </div>
-      </section>
-
-      {errorMsg && (
-        <div
-          role="alert"
-          className="flex items-center gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm font-medium text-destructive"
-        >
-          <ShieldAlert className="h-5 w-5 shrink-0" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-      {okMsg && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm font-medium text-emerald-900">
-          <ShieldCheck className="h-5 w-5 shrink-0" />
-          <span>{okMsg}</span>
-        </div>
-      )}
-
-      {overview && (
-        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
-              Caregiver Overview
-            </h2>
-            <span className="text-xs text-muted-foreground">
-              {overview.notice}
-            </span>
+            </select>
+            <Button variant="outline" onClick={() => void handleRefresh()}>
+              Refresh
+            </Button>
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-border bg-background p-3.5">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Game Sessions
-              </div>
-              <div className="mt-1 text-2xl font-extrabold text-foreground">
-                {overview.activity.completed_sessions}{" "}
-                <span className="text-sm font-medium text-muted-foreground">
-                  / {overview.activity.sessions} completed
-                </span>
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-background p-3.5">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Engagement Trend
-              </div>
-              <div className="mt-1 text-2xl font-extrabold text-primary">
-                {overview.engagement.trend}
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-background p-3.5">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Verified Memories
-              </div>
-              <div className="mt-1 text-2xl font-extrabold text-emerald-700">
-                {overview.memories.verified}{" "}
-                <span className="text-sm font-medium text-muted-foreground">
-                  ({overview.memories.unverified} pending)
-                </span>
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-background p-3.5">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Safety Guard Events
-              </div>
-              <div className="mt-1 text-2xl font-extrabold text-amber-700">
-                {overview.safety.total_events}{" "}
-                <span className="text-sm font-medium text-muted-foreground">
-                  ({overview.safety.blocked_count} refused)
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
+        </CardContent>
+      </Card>
 
-      <div className="grid gap-8 lg:grid-cols-12">
-        {/* Left: Memory Verification Queue */}
-        <section className="rounded-2xl border border-border bg-card p-6 shadow-sm lg:col-span-7">
-          <div className="flex items-center justify-between border-b border-border pb-4">
-            <h2 className="text-xl font-bold text-foreground">
-              Memory Verification Queue ({memories.length})
-            </h2>
-            {loadingMemories && <Loader2 className="h-5 w-5 animate-spin text-primary" />}
-          </div>
+      {errorMsg && <Notice tone="error">{errorMsg}</Notice>}
+      {okMsg && <Notice tone="success">{okMsg}</Notice>}
 
-          <div className="mt-4 space-y-4">
-            {memories.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                No memories found for this profile yet. Add one on the right or have
-                the dependent authorize you from their Memory Assistant page.
-              </p>
-            ) : (
-              memories.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-xl border border-border bg-background p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="text-base font-bold text-foreground">
-                        {m.title ?? m.memory_type}
-                      </span>
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {m.memory_type}
-                      </span>
-                    </div>
-                    <MemoryBadge status={m.status} />
-                  </div>
-                  <p className="mt-2 text-sm text-foreground">{m.content}</p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {m.status !== "VERIFIED" && m.status !== "ARCHIVED" && (
-                      <button
-                        type="button"
-                        onClick={() => handleTransition(m.id, "verify")}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white transition hover:bg-emerald-700"
-                      >
-                        <CheckCircle2 className="h-4 w-4" />
-                        Verify
-                      </button>
-                    )}
-                    {m.status !== "CONTESTED" && m.status !== "ARCHIVED" && (
-                      <button
-                        type="button"
-                        onClick={() => handleTransition(m.id, "contest")}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-xs font-bold text-white transition hover:bg-amber-700"
-                      >
-                        <XCircle className="h-4 w-4" />
-                        Contest
-                      </button>
-                    )}
-                    {m.status !== "ARCHIVED" && (
-                      <button
-                        type="button"
-                        onClick={() => handleTransition(m.id, "archive")}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-bold text-foreground transition hover:bg-secondary"
-                      >
-                        <Archive className="h-4 w-4" />
-                        Archive
-                      </button>
-                    )}
-                  </div>
+      {/* View Content */}
+      {initialView === "verification" ? (
+        <CaregiverMemoryQueue
+          memories={memories}
+          loading={loadingMemories}
+          onTransition={handleTransition}
+          onCreateMemory={handleCreateForSubject}
+        />
+      ) : initialView === "progress" ? (
+        <CaregiverProgressView playerModel={playerModel} sessions={sessions} />
+      ) : initialView === "safety" ? (
+        <CaregiverSafetyConsentView
+          selectedSubjectId={selectedSubjectId}
+          activeRelationship={activeRel}
+          safetyEvents={safetyEvents}
+          safetyForbidden={safetyForbidden}
+          consents={consents}
+          onToggleConsent={handleToggleConsent}
+          onError={setErrorMsg}
+        />
+      ) : initialView === "settings" ? (
+        <div className="space-y-6">
+          <PatientPairingCard
+            caregiverId={caregiverId}
+            selectedSubjectId={selectedSubjectId}
+            onPatientCreated={async (newPatientId) => {
+              setOkMsg(
+                "Patient profile created. Use the 6-digit pairing code on their device."
+              );
+              await handleRefresh(newPatientId);
+            }}
+            onError={setErrorMsg}
+          />
+          <Card>
+            <CardHeader>
+              <CardTitle>Caregiver Profile &amp; Connections</CardTitle>
+              <CardDescription>
+                Account details and connected dependent profiles.
+              </CardDescription>
+            </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-lg border border-border bg-background p-4 text-sm">
+                <div className="text-xs font-semibold text-muted-foreground">
+                  Account Email
                 </div>
-              ))
-            )}
-          </div>
-        </section>
-
-        {/* Right: Add Memory + pgvector Inspector */}
-        <div className="space-y-6 lg:col-span-5">
-          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
-              <PlusCircle className="h-5 w-5 text-caregiver" />
-              Add Memory Record
-            </h2>
-            <form onSubmit={handleCreateForSubject} className="mt-4 space-y-3">
-              <input
-                type="text"
-                value={memTitle}
-                onChange={(e) => setMemTitle(e.target.value)}
-                placeholder="Title (optional)"
-                className="min-h-touch-elder w-full rounded-xl border border-input bg-background px-3.5 text-sm"
-              />
-              <select
-                value={memType}
-                onChange={(e) => setMemType(e.target.value)}
-                className="min-h-touch-elder w-full rounded-xl border border-input bg-background px-3.5 text-sm"
-              >
-                <option value="BIOGRAPHY">Biography</option>
-                <option value="INTERESTS">Interests & Hobbies</option>
-                <option value="FAMILY">Family Routine</option>
-                <option value="EDUCATION">Education</option>
-                <option value="WORK">Work & Career</option>
-              </select>
-              <textarea
-                rows={3}
-                required
-                value={memContent}
-                onChange={(e) => setMemContent(e.target.value)}
-                placeholder="Verified family/biographical note..."
-                className="w-full rounded-xl border border-input bg-background p-3.5 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={creating}
-                className="inline-flex min-h-touch-elder w-full items-center justify-center gap-2 rounded-xl bg-caregiver px-5 text-sm font-bold text-white transition hover:opacity-95 disabled:opacity-50"
-              >
-                {creating && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save Memory
-              </button>
-            </form>
-          </section>
-
-          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
-              <Search className="h-5 w-5 text-primary" />
-              pgvector RAG Inspector
-            </h2>
-            <form onSubmit={handleRagInspect} className="mt-3 flex gap-2">
-              <input
-                type="text"
-                value={ragQuery}
-                onChange={(e) => setRagQuery(e.target.value)}
-                placeholder="Test semantic retrieval query..."
-                className="min-h-touch-elder flex-1 rounded-xl border border-input bg-background px-3.5 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={ragBusy}
-                className="inline-flex min-h-touch-elder items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground"
-              >
-                {ragBusy ? "..." : "Query"}
-              </button>
-            </form>
-            <div className="mt-4 space-y-2">
-              {ragHits.map((hit) => (
-                <div
-                  key={hit.memory_id}
-                  className="rounded-xl border border-border bg-background p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold">
-                      Rank #{hit.rank} · Similarity {(hit.similarity * 100).toFixed(1)}%
-                    </span>
-                    <MemoryBadge status={hit.status} />
-                  </div>
-                  <p className="mt-1 text-foreground">{hit.content}</p>
+                <div className="mt-1 font-semibold text-foreground">
+                  {caregiverEmail}
                 </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-foreground">
-              Cognitive Engagement & Sessions
-            </h2>
-            {playerModel ? (
-              <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-                {(["memory", "attention", "executive_function"] as const).map(
-                  (dom) => (
-                    <div
-                      key={dom}
-                      className="rounded-xl border border-border bg-background p-2.5"
-                    >
-                      <div className="font-bold uppercase text-muted-foreground">
-                        {dom.replace("_", " ")}
-                      </div>
-                      <div className="mt-1 text-sm font-extrabold text-primary">
-                        Lvl {playerModel.levels[dom] ?? 1}
-                      </div>
-                      <div>
-                        Acc {Math.round((playerModel.domains[dom] ?? 0.5) * 100)}%
-                      </div>
-                    </div>
-                  )
-                )}
               </div>
-            ) : (
-              <p className="mt-2 text-xs text-muted-foreground">
-                Requires VIEW_PROGRESS permission to view dependent trends.
-              </p>
-            )}
-            <div className="mt-3 space-y-2">
-              {sessions.slice(0, 4).map((s) => (
-                <div
-                  key={s.id}
-                  className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-xs"
-                >
-                  <span className="font-semibold">{s.game_name}</span>
-                  <span>
-                    {s.score !== null ? `${s.score}%` : s.status} · Lvl{" "}
-                    {s.final_difficulty ?? s.initial_difficulty}
-                  </span>
+              <div className="rounded-lg border border-border bg-background p-4 text-sm">
+                <div className="text-xs font-semibold text-muted-foreground">
+                  Active Dependent Links
                 </div>
-              ))}
+                <div className="mt-1 font-semibold text-foreground">
+                  {activeDependentLinks.length}
+                </div>
+              </div>
             </div>
-          </section>
-
-          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
-              <ShieldAlert className="h-5 w-5 text-amber-600" />
-              AI Safety Event Feed
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Guardrail refusals, abstentions, and risk categories without exposing
-              private conversation text.
-            </p>
-            {safetyForbidden ? (
-              <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-900">
-                Requires VIEW_SAFETY_EVENTS permission from the dependent to inspect
-                guardrail events.
-              </p>
-            ) : safetyEvents.length === 0 ? (
-              <p className="mt-3 text-xs text-muted-foreground">
-                No AI safety guardrail events recorded for this participant.
-              </p>
+            {activeDependentLinks.length === 0 ? (
+              <Notice tone="info">
+                No dependent accounts linked yet. Share your Caregiver User ID
+                with a dependent so they can connect from their Settings screen.
+              </Notice>
             ) : (
-              <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
-                {safetyEvents.map((ev) => (
+              <div className="space-y-2.5">
+                {activeDependentLinks.map((rel) => (
                   <div
-                    key={ev.id}
-                    className="rounded-xl border border-border bg-background p-3 text-xs"
+                    key={rel.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3.5 text-sm"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`rounded-md px-2 py-0.5 font-bold ${
-                          ev.decision === "REFUSE_SAFE"
-                            ? "bg-destructive/10 text-destructive"
-                            : "bg-amber-100 text-amber-900"
-                        }`}
-                      >
-                        {ev.decision} · {ev.severity}
+                    <div>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {rel.subject_user_id}
                       </span>
-                      <span className="text-muted-foreground">
-                        {new Date(ev.created_at).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 font-semibold text-foreground">
-                      {ev.event_type} ({ev.risk_category})
-                    </div>
-                    {ev.reason && (
-                      <div className="mt-0.5 text-muted-foreground">
-                        {ev.reason}
+                      <div className="font-semibold">
+                        {rel.relationship_type}
                       </div>
-                    )}
+                    </div>
+                    <Badge tone="success">{rel.status}</Badge>
                   </div>
                 ))}
               </div>
             )}
-          </section>
+          </CardContent>
+        </Card>
         </div>
-      </div>
+      ) : (
+        /* OVERVIEW VIEW */
+        <div className="space-y-6">
+          {overview && (
+            <section aria-label="Overview metrics" className="space-y-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Card>
+                  <CardContent>
+                    <div className="text-xs font-semibold text-muted-foreground">
+                      Completed Sessions
+                    </div>
+                    <div className="mt-1 text-2xl font-semibold text-foreground">
+                      {overview.activity.completed_sessions}{" "}
+                      <span className="text-sm font-normal text-muted-foreground">
+                        / {overview.activity.sessions}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="bg-secondary/40">
+                  <CardContent>
+                    <div className="text-xs font-semibold text-muted-foreground">
+                      Engagement Trend
+                    </div>
+                    <div className="mt-1 text-2xl font-semibold text-primary">
+                      {overview.engagement.trend}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="border-sand/70 bg-beige/40">
+                  <CardContent>
+                    <div className="text-xs font-semibold text-earth">
+                      Confirmed Memories
+                    </div>
+                    <div className="mt-1 text-2xl font-semibold text-success">
+                      {overview.memories.verified}{" "}
+                      <span className="text-sm font-normal text-muted-foreground">
+                        ({overview.memories.unverified} pending)
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent>
+                    <div className="text-xs font-semibold text-muted-foreground">
+                      Safety Events
+                    </div>
+                    <div className="mt-1 text-2xl font-semibold text-warning">
+                      {overview.safety.total_events}{" "}
+                      <span className="text-sm font-normal text-muted-foreground">
+                        ({overview.safety.blocked_count} refused)
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+              <p className="text-xs text-muted-foreground">{overview.notice}</p>
+            </section>
+          )}
+
+          {overview && overview.memories.unverified > 0 && (
+            <Notice tone="warning">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  {overview.memories.unverified} submitted memory note(s) need
+                  caregiver review before the assistant can share them.
+                </span>
+                <Link
+                  href="/caregiver?view=verification"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground"
+                >
+                  Review Queue
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+            </Notice>
+          )}
+
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Personalization & Emotional Adaptation */}
+            <Card className="lg:col-span-6">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Heart className="h-5 w-5 text-primary" aria-hidden="true" />
+                  Personalization &amp; Communication
+                </CardTitle>
+                <CardDescription>
+                  Observed conversation tone, pace, and comfort themes.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {adaptation ? (
+                  <div className="space-y-4 text-sm">
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-lg border border-border bg-background p-3">
+                        <div className="text-xs text-muted-foreground">Mood</div>
+                        <div className="mt-1 font-semibold text-primary">
+                          {adaptation.dominant_mood}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border bg-background p-3">
+                        <div className="text-xs text-muted-foreground">Tone</div>
+                        <div className="mt-1 font-semibold text-foreground">
+                          {adaptation.preferred_tone}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border bg-background p-3">
+                        <div className="text-xs text-muted-foreground">Voice Pace</div>
+                        <div className="mt-1 font-semibold text-foreground">
+                          {adaptation.preferred_speech_rate.toFixed(2)}x
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div className="rounded-lg border border-olive/60 bg-secondary/50 p-3 text-xs">
+                        <span className="font-semibold text-success">
+                          Comfort Topics:
+                        </span>{" "}
+                        {Object.keys(adaptation.comfort_categories).length > 0
+                          ? Object.entries(adaptation.comfort_categories)
+                              .map(([k, v]) => `${k} (${v})`)
+                              .join(", ")
+                          : "Learning"}
+                      </div>
+                      <div className="rounded-lg border border-terracotta/40 bg-beige/60 p-3 text-xs">
+                        <span className="font-semibold text-earth">
+                          Handle Gently:
+                        </span>{" "}
+                        {Object.keys(adaptation.sensitive_categories).length > 0
+                          ? Object.entries(adaptation.sensitive_categories)
+                              .map(([k, v]) => `${k} (${v})`)
+                              .join(", ")
+                          : "None noted"}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs text-muted-foreground">
+                      <span>Repeated questions: {adaptation.repeated_query_count}</span>
+                      <span>Evening checks: {adaptation.evening_confusion_count}</span>
+                      <span>
+                        Feedback: +{adaptation.positive_feedback_count} / -
+                        {adaptation.negative_feedback_count}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Requires VIEW_PROGRESS permission to display communication
+                    personalization.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Quick Navigation & Pending Summary */}
+            <Card className="lg:col-span-6">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-primary" aria-hidden="true" />
+                  Caregiver Actions
+                </CardTitle>
+                <CardDescription>
+                  Jump directly to verification, progress, or safety alerts.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Link
+                  href="/caregiver?view=verification"
+                  className="flex min-h-touch-elder items-center justify-between rounded-xl border border-border bg-background px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/70"
+                >
+                  <span>Memory Verification Queue ({memories.length} items)</span>
+                  <ArrowRight className="h-4 w-4 text-primary" aria-hidden="true" />
+                </Link>
+                <Link
+                  href="/caregiver?view=progress"
+                  className="flex min-h-touch-elder items-center justify-between rounded-xl border border-border bg-background px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/70"
+                >
+                  <span>Cognitive Progress &amp; Sessions ({sessions.length})</span>
+                  <ArrowRight className="h-4 w-4 text-primary" aria-hidden="true" />
+                </Link>
+                <Link
+                  href="/caregiver?view=safety"
+                  className="flex min-h-touch-elder items-center justify-between rounded-xl border border-border bg-background px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/70"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 text-warning" aria-hidden="true" />
+                    Safety Alerts &amp; Consent ({safetyEvents.length})
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-primary" aria-hidden="true" />
+                </Link>
+              </CardContent>
+            </Card>
+          </div>
+
+          <PatientPairingCard
+            caregiverId={caregiverId}
+            selectedSubjectId={selectedSubjectId}
+            onPatientCreated={async (newPatientId) => {
+              setOkMsg(
+                "Patient profile created. Use the 6-digit pairing code on their device."
+              );
+              await handleRefresh(newPatientId);
+            }}
+            onError={setErrorMsg}
+          />
+        </div>
+      )}
     </div>
   );
 }
